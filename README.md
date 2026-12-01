@@ -1,5 +1,7 @@
 # 河洛合一 · 幻方生成动画
 
+[![CI: Test & Smoke](https://github.com/Kakao-000/he-luo-he-yi/actions/workflows/test.yml/badge.svg)](https://github.com/Kakao-000/he-luo-he-yi/actions/workflows/test.yml)
+
 > 把九宫幻方的推导过程逐帧画出来——每个数字为什么站在那个位置，你能亲眼看着它算出来。
 
 *A frame-by-frame visualization of the Lo Shu 3×3 magic square derivation, built with pygame.*
@@ -33,7 +35,7 @@
 ## 快速开始
 
 ```bash
-git clone <你的仓库地址>
+git clone https://github.com/Kakao-000/he-luo-he-yi.git
 cd he-luo-he-yi
 pip install -r requirements.txt
 python 幻方生成动画.py
@@ -86,12 +88,19 @@ he-luo-he-yi/
 
 ```
 .
-├── 幻方生成动画.py    # 主程序：推导算法 + 23 环节渲染 + 守护层
-├── 幻方扩展.py        # 扩展示例：在独立沙箱中注册新环节 / 叠加 / 自定义按键
-├── 幻方哲思.py        # 哲思字幕模块（L 键开关）
-├── 通信模块.py        # 通信协议三合一示例（G 键）
-├── 健康检查.py        # 8 条 AST 规则的代码静态检查工具
+├── 幻方生成动画.py           # 主程序：推导算法 + 23 环节渲染 + 守护层
+├── 幻方扩展.py               # 扩展示例：在独立沙箱中注册新环节 / 叠加 / 自定义按键
+├── 幻方哲思.py               # 哲思字幕模块（L 键开关）
+├── 通信模块.py               # 通信协议三合一示例（G 键）
+├── 健康检查.py               # 8 条 AST 规则的代码静态检查工具
+├── requirements.txt
+├── LICENSE                   # GPL-3.0
+├── README.md
+├── .github/workflows/test.yml # GitHub Actions：push / PR 自动跑健康检查 + SMOKE + headless 渲染
 └── docs/
+    ├── hero.png              # 演示画面（仓库首页首图）
+    ├── phase.png             # 推导中画面
+    └── philosophy-mapping.md # 中英双语 · 哲思环节映射表
 ```
 
 本体是**单文件可运行**的：把 `幻方生成动画.py` 单独拷走也能跑，其余三个模块都是可选外挂。

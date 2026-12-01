@@ -1,0 +1,48 @@
+name: Test & Smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependency
+        run: pip install pygame-ce
+
+      - name: Static health check (8 AST rules)
+        run: python3 健康检查.py
+
+      - name: Runtime self-check (SMOKE mode)
+        run: SMOKE=1 python3 幻方生成动画.py
+
+      - name: Headless render pass (50 frames, SDL dummy driver)
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: timeout 25 python3 -c "
+import os, sys, importlib
+os.environ.setdefault('SDL_VIDEODRIVER','dummy')
+os.environ.setdefault('SDL_AUDIODRIVER','dummy')
+sys.path.insert(0,'.')
+import pygame
+m = importlib.import_module('幻方生成动画')
+_frames = [0]
+def _flip():
+    _frames[0] += 1
+    if _frames[0] >= 50: raise SystemExit(0)
+    pygame.display.get_surface()
+pygame.display.flip = _flip
+m.main()
+print('headless OK, frames=', _frames[0])
+"
