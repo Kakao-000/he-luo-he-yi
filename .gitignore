@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.zip
+.DS_Store
+venv/
+.venv/
+音乐/
+幻方背景音乐.mp3
