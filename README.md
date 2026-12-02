@@ -6,7 +6,9 @@
 
 *A frame-by-frame visualization of the Lo Shu 3×3 magic square derivation, built with pygame.*
 
-![演示画面](docs/hero.png)
+![演示：从数字落位到八线连成九宫](docs/demo.gif)
+
+*约 10 秒循环：散落的数字归入九宫 → 八线连成 → 每一线都能当场验和。*
 
 ---
 
@@ -98,7 +100,8 @@ he-luo-he-yi/
 ├── README.md
 ├── .github/workflows/test.yml # GitHub Actions：push / PR 自动跑健康检查 + SMOKE + headless 渲染
 └── docs/
-    ├── hero.png              # 演示画面（仓库首页首图）
+    ├── demo.gif              # 演示动图（约 10 秒，仓库首页首图）
+    ├── hero.png              # 静态封面图（备用）
     ├── phase.png             # 推导中画面
     └── philosophy-mapping.md # 中英双语 · 哲思环节映射表
 ```
