@@ -34,6 +34,20 @@
 
 按 `E` 可以改中宫（输入 5 的倍数，如 10、15），整幅推导会按新中宫重算一遍——这不是贴图缩放，是真的重新推导。
 
+## 运行环境
+
+| 项 | 要求 |
+|---|---|
+| Python | 3.9 及以上（CI 实测 3.11，开发实测 3.12） |
+| 依赖 | 仅 `pygame-ce >= 2.5.0`（安装后直接 `import pygame`，代码无需改动） |
+| 操作系统 | Windows / macOS / Linux 均可 |
+| 显示 | 窗口 900×960，需要图形界面；无头服务器用 `SDL_VIDEODRIVER=dummy` |
+| 中文字体 | 需系统自带一款：Windows 微软雅黑 / macOS 苹方 / Linux 建议 `fonts-noto-cjk`。全部缺失时中文会显示为方块 |
+| 显卡 | 不需要，纯 CPU 绘制 |
+| 音频 | 可选，没有音乐文件也能正常运行 |
+
+> **已知不兼容**：Python 3.14 —— pygame-ce 目前尚未提供对应的 wheel，请使用 3.13 及以下版本。
+
 ## 快速开始
 
 ```bash
@@ -42,8 +56,6 @@ cd he-luo-he-yi
 pip install -r requirements.txt
 python 幻方生成动画.py
 ```
-
-需要 Python 3.9 以上。依赖只有 `pygame-ce`（安装后 `import pygame` 即可用，无需改代码）。
 
 ## 按键
 
