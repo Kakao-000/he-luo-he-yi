@@ -36,11 +36,21 @@
     再逐环节离屏试渲染，画不了的剔除；拦截项按模块记录，开发者面板可见；
   · 本体隔离：扩展代码在受限命名空间运行（import 仅开放画图与数学类
     模块，无 open/os/sys/eval），加载前后核对本体关键数据，被篡改即恢复；
+    边界：白名单模块自身的 IO 能力未限制（如 pygame.image.load 可读
+    任意路径文件）——直接系统调用被禁，白名单大对象自带读写原语；
   · 加载失败只隔离并提示，本体照常运行；没有模块文件时单文件即可运行。
 
 通信网络（外置，可选）：
   · 通信模块.py 三合一：配置区（节点与优先级）+ 节点代码区 + 汇聚区；
+  · 与扩展同级防线：AST 安检 + 沙箱 + 注册滤网（节点数/名称/优先级/
+    任务参数上限，汇聚函数先空跑试运行，跑不了的剔除）；
   · 按 G 打开通信协议窗口，Enter 并行运行全部节点，结果汇聚主控。
+
+医疗体系（外置，可选）：
+  · 健康检查.py（规则引擎）+ 医疗仓.py（静默诊断出报告），只读不改码；
+  · 两个脚本与扩展同信任等级：本体唤醒医疗仓前、医疗仓加载引擎前，
+    都先过 AST 安检（逃逸类模式零容忍）；医疗仓另校验引擎文件哈希，
+    不符即在报告中声明「规则引擎完整性无法确认」。
 
 背景音乐（外置，可选）：
   · 自动查找脚本同目录「音乐」文件夹，里面的 mp3 / ogg / wav 都算曲目，
@@ -1038,6 +1048,45 @@ def run_selfcheck():
 
 
 _MEDICAL_WOKEN = False   # 医疗仓每次运行只唤醒一次，避免反复起子进程
+_MEDICAL_NOTE = ""       # 最近一次唤醒的真实结果——拦截也要留痕，面板如实显示
+
+# 诊断脚本的 AST 安检：医疗仓.py 会以真进程跑、健康检查.py 会被医疗仓
+# 普通 import——它们和扩展一样是同目录可替换的 .py，信任等级相同，
+# 逃逸类模式（dunder 属性/下标、动态执行、命名空间抓取）必须过同一道安检。
+# 与扩展滤网的差别：open / subprocess 对诊断者是本职工具，不在禁止之列。
+_DIAG_FORBIDDEN_CALLS = {"compile", "eval", "exec", "__import__",
+                         "globals", "vars", "locals"}
+
+
+def _diag_ast_check(src):
+    """诊断脚本静态安检。返回 None 或 (行号, 原因)。
+
+    __name__ 放行：type(e).__name__ 取异常名是诊断报告的常规写法，
+    结果是字符串，不构成逃逸跳板；其余双下划线属性一律拦。
+    """
+    import ast as _ast
+    try:
+        tree = _ast.parse(src)
+    except SyntaxError as e:
+        return (e.lineno or 0, f"语法错误：{e.msg}")
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.Attribute):
+            a = node.attr
+            if a.startswith("__") and a.endswith("__") and a != "__name__":
+                return (getattr(node, "lineno", 0), f"禁止访问双下划线属性 {a!r}")
+        if isinstance(node, _ast.Subscript):
+            sl = node.slice
+            if (isinstance(sl, _ast.Constant) and isinstance(sl.value, str)
+                    and sl.value.startswith("__") and sl.value.endswith("__")):
+                return (getattr(node, "lineno", 0),
+                        f"禁止以下标访问双下划线键 {sl.value!r}")
+        if isinstance(node, _ast.Call):
+            fn = node.func
+            name = fn.id if isinstance(fn, _ast.Name) else (
+                fn.attr if isinstance(fn, _ast.Attribute) else None)
+            if name in _DIAG_FORBIDDEN_CALLS:
+                return (getattr(node, "lineno", 0), f"禁止调用 {name!r}")
+    return None
 
 
 def wake_medical(rows):
@@ -1045,22 +1094,33 @@ def wake_medical(rows):
 
     只读诊断，绝不改写源码；脚本缺失、依赖缺失、子进程失败一律吞掉，
     本体照常运行——这是「本体不被外挂拖垮」原则的延伸。
+    但「吞掉」不等于「装作没发生」：每种结局都写进 _MEDICAL_NOTE，
+    自检面板如实显示——拦截不留痕，用户会以为诊断在照常跑。
     """
-    global _MEDICAL_WOKEN
+    global _MEDICAL_WOKEN, _MEDICAL_NOTE
     if _MEDICAL_WOKEN:
         return
     _MEDICAL_WOKEN = True
     try:
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "医疗仓.py")
         if not os.path.exists(script):
+            _MEDICAL_NOTE = "医疗仓脚本未找到，本次诊断未执行"
+            return
+        with open(script, "r", encoding="utf-8") as f:
+            diag_err = _diag_ast_check(f.read())
+        if diag_err:   # 医疗仓本身被调包：不起真进程，拒绝执行并记录在案
+            _lineno, _reason = diag_err
+            _MEDICAL_NOTE = (f"医疗仓未通过安检（第 {_lineno} 行：{_reason}），"
+                             "诊断已拒绝执行")[:60]
             return
         kw = ({"creationflags": 0x08000000} if os.name == "nt"
               else {"start_new_session": True})
         subprocess.Popen([sys.executable, script, "--auto"],
                          cwd=os.path.dirname(script),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
-    except Exception:
-        pass
+        _MEDICAL_NOTE = "已静默唤醒医疗仓诊断（报告：医疗仓_报告.md）"
+    except Exception as e:
+        _MEDICAL_NOTE = f"医疗仓唤醒失败（{type(e).__name__}），本次诊断未执行"
 
 
 def render_selfcheck(surf, rows, ok_all):
@@ -1073,8 +1133,10 @@ def render_selfcheck(surf, rows, ok_all):
     draw_text(surf, verdict, 26, GREEN if ok_all else RED,
               topright=(panel.right - 24, panel.y + 18), bold=True)
     if not ok_all:
-        draw_text(surf, "已静默唤醒医疗仓诊断（报告：医疗仓_报告.md）", 17,
-                  (235, 180, 110), topleft=(panel.x + 24, panel.y + 48))
+        note = _MEDICAL_NOTE or "已静默唤醒医疗仓诊断（报告：医疗仓_报告.md）"
+        note_color = (235, 180, 110) if note.startswith("已静默唤醒") else RED
+        draw_text(surf, note, 17, note_color,
+                  topleft=(panel.x + 24, panel.y + 48))
     y = panel.y + 66
     for ok, text in rows:
         draw_text(surf, "√" if ok else "×", 20, GREEN if ok else RED,
@@ -1229,6 +1291,8 @@ EXT_LIMITS = {
     "max_phases": 8,      # 扩展环节总数上限
     "max_overlays": 4,    # 画面叠加上限
     "max_keys": 8,        # 自定义按键上限
+    "max_nodes": 8,       # 通信节点总数上限
+    "max_task_keys": 16,  # 通信任务参数键数上限
     "dur_min": 0.1,       # 环节时长下限（秒）
     "dur_max": 120.0,     # 环节时长上限（秒）
 }
@@ -1271,15 +1335,24 @@ def ext_safety_try_render(key, fn):
 # 三层防护：
 # 1) AST 静态安检：exec 之前先 parse AST，禁止访问任何双下划线属性
 #    （__class__ / __bases__ / __globals__ 等逃逸跳板），禁止显式调用
-#    compile / eval / exec / __import__。这是第一道门，写得再绕的逃逸
-#    代码在语法层面就被拦下。
+#    compile / eval / exec / __import__ / globals / vars / locals，并拦截
+#    以字符串常量下标取双下划线键的写法（如 globals()["__builtins__"]——
+#    下标访问不是属性访问，AST 的 Attribute 检查抓不到，须单独拦）。
+#    这是第一道门，写得再绕的逃逸代码在语法层面就被拦下。
 # 2) 受限执行命名空间：扩展在隔离的 __builtins__ 里运行，只开放画图与
 #    数学类模块；内建白名单不含 getattr / setattr / compile / exec / eval /
 #    open / __import__（__import__ 被替换成下面的白名单函数）。
 # 3) 完整性巡检：加载前后给本体关键数据拍快照，核对理论环节、站位表
 #    是否被调包；发现篡改立即恢复原样并记录在案。
 #
-# 注意：Python 的 exec 沙箱没有绝对安全上限——恶意作者总有办法绕过。
+# 已知边界（AST 层做不到的，诚实记下）：
+# · 装饰器、类体内经字符串构造的代码路径、函数默认参数里的表达式，
+#   AST 遍历覆盖不全；扩展若定义 __getattr__ 之类的魔法方法名，
+#   「定义名字」不算属性访问，安检看不到。
+# · 白名单模块自身的 IO 能力未限制：如 pygame.image.load 可读任意
+#   路径文件——直接系统调用（open/os/sys）被禁，但白名单大对象
+#   自带读写原语，等于门上贴了告示而非没有门。
+# · Python 的 exec 沙箱没有绝对安全上限——恶意作者总有办法绕过。
 # 这三层是把"防误不防恶意"提升到"防常规恶意代码"的级别；若要硬防，
 # 得用 subprocess 进程隔离 + 消息接口，代价很大。
 _EXT_SAFE_MODULES = {"math", "pygame", "random", "time", "json", "colorsys",
@@ -1287,9 +1360,11 @@ _EXT_SAFE_MODULES = {"math", "pygame", "random", "time", "json", "colorsys",
 
 # AST 安检禁止的节点名（双下划线属性访问）
 _EXT_DUNDER_PREFIX = "__"
-# 显式禁止调用的函数名（即使白名单里没有也双保险）
+# 显式禁止调用的函数名（即使白名单里没有也双保险）。
+# globals/vars/locals 拿到的是真实命名空间字典，可经下标取 __builtins__ 逃逸。
 _EXT_FORBIDDEN_CALLS = {"compile", "eval", "exec", "__import__", "open",
-                        "input", "__build_class__"}
+                        "input", "__build_class__",
+                        "globals", "vars", "locals"}
 
 
 def _ext_safe_import(name, *args, **kwargs):
@@ -1316,6 +1391,15 @@ def _ext_ast_check(src):
             if attr.startswith(_EXT_DUNDER_PREFIX) and attr.endswith(_EXT_DUNDER_PREFIX):
                 return (getattr(node, "lineno", 0),
                         f"禁止访问双下划线属性 {attr!r}（安全滤网）")
+        # 禁止字符串常量下标取双下划线键：globals()["__builtins__"] 这类
+        # 下标访问不是属性访问，Attribute 检查抓不到，须单独拦
+        if isinstance(node, _ast.Subscript):
+            sl = node.slice
+            if (isinstance(sl, _ast.Constant) and isinstance(sl.value, str)
+                    and sl.value.startswith(_EXT_DUNDER_PREFIX)
+                    and sl.value.endswith(_EXT_DUNDER_PREFIX)):
+                return (getattr(node, "lineno", 0),
+                        f"禁止以下标访问双下划线键 {sl.value!r}（安全滤网）")
         # 禁止显式调用 compile / eval / exec / open / __import__ 等
         if isinstance(node, _ast.Call):
             fn = node.func
@@ -1752,6 +1836,55 @@ class CommHub:
         self.note = ""
 
     # ---- 绑定 ----
+    def _check_config(self, sandbox):
+        """通信模块注册滤网：与扩展同级——结构审查 + 汇聚函数试运行。
+
+        返回 (nodes, task, agg_fn, 拦截原因列表)。aggregate 会先空跑一遍，
+        跑不了的剔除——它影响的是真子进程，待遇必须和扩展环节一样。
+        """
+        blocked = []
+        raw_nodes = sandbox.get("NODES", [])
+        nodes = []
+        if not isinstance(raw_nodes, list):
+            blocked.append(("NODES", "必须是列表，已整体剔除"))
+            raw_nodes = []
+        if len(raw_nodes) > EXT_LIMITS["max_nodes"]:
+            blocked.append(("NODES", f"节点数超过上限 {EXT_LIMITS['max_nodes']}，已整体剔除"))
+            raw_nodes = []
+        for item in raw_nodes:
+            if not isinstance(item, dict):
+                blocked.append(("NODES", "存在非字典节点项，已剔除"))
+                continue
+            name = str(item.get("name", "未命名节点"))
+            if not name.strip() or len(name) > 20:
+                blocked.append((name[:12], "节点名不合规，已剔除"))
+                continue
+            try:
+                prio = int(item.get("priority", 99))
+            except (TypeError, ValueError):
+                blocked.append((name[:12], "优先级不是整数，已剔除"))
+                continue
+            nodes.append({"name": name, "priority": prio,
+                          "proc": None, "state": "待命", "result": None})
+        task = sandbox.get("TASK", {})
+        if not isinstance(task, dict):
+            blocked.append(("TASK", "必须是字典，已整体剔除"))
+            task = {}
+        elif len(task) > EXT_LIMITS["max_task_keys"]:
+            blocked.append(("TASK", f"参数键数超过上限 {EXT_LIMITS['max_task_keys']}，已整体剔除"))
+            task = {}
+        agg = sandbox.get("aggregate")
+        agg_fn = None
+        if callable(agg):
+            try:   # 试运行：空结果先过一遍，跑不了的汇聚函数不准上岗
+                agg([])
+                agg_fn = agg
+            except Exception as e:
+                blocked.append(("aggregate", f"试运行失败（{type(e).__name__}），已剔除"))
+        elif agg is not None:
+            blocked.append(("aggregate", "不是可调用函数，已剔除"))
+        return nodes, task, agg_fn, blocked
+
     def load_config(self):
         """读取 通信模块.py（可选，同样过安全滤网的沙箱）。"""
         self.nodes, self.queue, self.log = [], [], []
@@ -1772,17 +1905,13 @@ class CommHub:
                 return
             sandbox = _ext_make_sandbox()
             exec(compile(src, COMM_MODULE_FILE, "exec"), sandbox)
-            for item in sandbox.get("NODES", []):
-                self.nodes.append({
-                    "name": str(item.get("name", "未命名节点")),
-                    "priority": int(item.get("priority", 99)),
-                    "proc": None, "state": "待命", "result": None,
-                })
+            self.nodes, self.task, self.agg_fn, blocked = self._check_config(sandbox)
             self.nodes.sort(key=lambda x: x["priority"])
-            self.task = dict(sandbox.get("TASK", {}))
-            agg = sandbox.get("aggregate")
-            self.agg_fn = agg if callable(agg) else None
-            self.note = f"已绑定 {len(self.nodes)} 个节点" if self.nodes else "模块里没有节点"
+            if blocked:
+                detail = "；".join(f"{w}：{r}" for w, r in blocked[:3])
+                self.note = f"已绑定 {len(self.nodes)} 个节点（拦截 {len(blocked)} 项：{detail}）"[:70]
+            else:
+                self.note = f"已绑定 {len(self.nodes)} 个节点" if self.nodes else "模块里没有节点"
         except Exception as e:
             self.nodes = []
             self.note = f"模块加载失败（已隔离）：{type(e).__name__}: {e}"[:70]
