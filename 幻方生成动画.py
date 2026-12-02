@@ -78,7 +78,7 @@ pygame.init()
 # ---------------- 基本配置 ----------------
 W, H = 900, 960
 CELL = 130
-OX, OY = W // 2, H // 2 + 30
+OX, OY = W // 2, H // 2 - 35   # 上移 65px：底部延伸位不压哲思字幕
 FPS = 60
 SMOKE = os.environ.get("SMOKE") == "1"
 TIME_SCALE = 40 if SMOKE else 1
