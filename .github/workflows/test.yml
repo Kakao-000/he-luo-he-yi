@@ -20,6 +20,12 @@ jobs:
       - name: Install dependency
         run: pip install pygame-ce
 
+      - name: Integrity baselines (mutual hashes)
+        run: python3 刷新基线.py --check
+
+      - name: Repository manifest (tamper-evident)
+        run: python3 刷新基线.py --check-manifest
+
       - name: Static health check (8 AST rules)
         run: python3 健康检查.py
 

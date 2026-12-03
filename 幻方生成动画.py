@@ -51,9 +51,12 @@
 
 医疗体系（外置，可选）：
   · 健康检查.py（规则引擎）+ 医疗仓.py（静默诊断出报告），只读不改码；
-  · 两个脚本与扩展同信任等级：本体唤醒医疗仓前、医疗仓加载引擎前，
-    都先过 AST 安检（逃逸类模式零容忍）；医疗仓另校验引擎文件哈希，
-    不符即在报告中声明「规则引擎完整性无法确认」。
+  · 每次自检（C 键）后自动联动医疗仓归档——健康也上报，健康记录也是病史；
+    异常时按异常级诊断。唤醒前先核对医疗仓.py 的 SHA-256 基线，
+    不符即拒绝执行并在面板红字留痕；随后再过一遍 AST 安检（逃逸类零容忍）。
+  · 信任链：主程序 ──哈希+AST──▶ 医疗仓 ──哈希+AST──▶ 健康检查。
+    链上每一环都能被替换，所以锚不止放在代码里：仓库根的 MANIFEST.sha256
+    由 CI 校验，Release 公布哈希——真正的信任根在分发渠道与人工核对。
 
 背景音乐（外置，可选）：
   · 自动查找脚本同目录「音乐」文件夹，里面的 mp3 / ogg / wav 都算曲目，
@@ -1340,11 +1343,19 @@ def run_selfcheck():
     return rows, all(ok for ok, _ in rows)
 
 
-_MEDICAL_WOKEN = False   # 医疗仓每次运行只唤醒一次，避免反复起子进程
+_MEDICAL_WOKEN = ""   # 已唤醒过的最高级别：""=未唤醒 / "healthy"=健康上报 / "alert"=异常诊断
 _MEDICAL_NOTE = ""       # 最近一次唤醒的真实结果——拦截也要留痕，面板如实显示
 _MEDICAL_DIR = os.path.dirname(os.path.abspath(__file__))
 MEDICAL_SCRIPT = os.path.join(_MEDICAL_DIR, "医疗仓.py")
 MEDICAL_ENGINE_FILE = os.path.join(_MEDICAL_DIR, "健康检查.py")
+
+# 医疗仓.py 的 SHA-256 基线：信任链的第一环。唤醒前先核对它，
+# 不符就拒绝执行——否则被调包的诊断脚本照样能写出「健康」报告。
+# 规范化：计算时先把本文件里的医疗仓哈希常量清空，避免改基线改变自己的哈希。
+# 合法修改医疗仓后运行 `python3 刷新基线.py` 重算，不要手改。
+MEDICAL_SHA256 = "e41964e7f896f1e59c2c30a58a8e22e7287c01ccbe1b9eef556a97843e89fb47"
+_MEDICAL_VERIFIED = None   # None=未核对 / True=一致 / False=不一致（拒绝执行）
+_MEDICAL_VERIFY_NOTE = ""
 
 # 诊断脚本的 AST 安检：医疗仓.py 会以真进程跑、健康检查.py 会被医疗仓
 # 普通 import——它们和扩展一样是同目录可替换的 .py，信任等级相同，
@@ -1385,8 +1396,50 @@ def _diag_ast_check(src):
     return None
 
 
-def wake_medical(rows=None):
-    """自检或通信层发现异常时，静默唤醒医疗仓（后台扫描 + 出报告）。
+def _sha256_redacted(path, own_const):
+    """算文件哈希，但先把该文件自身的基线常量值清空。
+
+    主程序内嵌医疗仓哈希、医疗仓内嵌主程序哈希，互为锚点。若不规范化，
+    改一个哈希常量就会改变另一个文件算出的哈希，永远对不上。
+    只清空常量值，不删行——行数、结构仍参与哈希。
+    """
+    import hashlib
+    import re
+    with open(path, "r", encoding="utf-8") as f:
+        src = f.read()
+    src = re.sub(r'^(' + own_const + r'\s*=\s*)"[0-9a-f]*"', r'\1""',
+                 src, flags=re.M)
+    return hashlib.sha256(src.encode("utf-8")).hexdigest()
+
+
+def verify_medical_integrity():
+    """核对医疗仓.py 是否与内置基线一致。返回 (是否一致, 说明)。"""
+    global _MEDICAL_VERIFIED, _MEDICAL_VERIFY_NOTE
+    if _MEDICAL_VERIFIED is not None:
+        return _MEDICAL_VERIFIED, _MEDICAL_VERIFY_NOTE
+    if not os.path.exists(MEDICAL_SCRIPT):
+        _MEDICAL_VERIFIED, _MEDICAL_VERIFY_NOTE = False, "医疗仓脚本未找到"
+        return _MEDICAL_VERIFIED, _MEDICAL_VERIFY_NOTE
+    try:
+        digest = _sha256_redacted(MEDICAL_SCRIPT, "MAIN_SHA256")
+    except Exception as e:
+        _MEDICAL_VERIFIED = False
+        _MEDICAL_VERIFY_NOTE = f"医疗仓哈希无法计算（{type(e).__name__}）"
+        return _MEDICAL_VERIFIED, _MEDICAL_VERIFY_NOTE
+    _MEDICAL_VERIFIED = (digest == MEDICAL_SHA256)
+    _MEDICAL_VERIFY_NOTE = ("" if _MEDICAL_VERIFIED else
+                            "医疗仓哈希与基线不符，诊断已拒绝执行；"
+                            "若刚合法修改过，请运行 python3 刷新基线.py")
+    return _MEDICAL_VERIFIED, _MEDICAL_VERIFY_NOTE
+
+
+def wake_medical(alert=False):
+    """自检或通信层联动医疗仓：健康上报归档，异常静默诊断（后台扫描 + 出报告）。
+
+    分区巡检的每一次自检都上报——健康记录也是病史，时间树要能看出
+    「一直健康」还是「时好时坏」。唤醒分两级：healthy（健康上报）只
+    唤醒一次；alert（异常诊断）可覆盖 healthy 再唤醒一次——健康归档后
+    若出了事，医疗仓必须知道。alert 之后不再重复，避免反复起子进程。
 
     只读诊断，绝不改写源码；脚本缺失、依赖缺失、子进程失败一律吞掉，
     本体照常运行——这是「本体不被外挂拖垮」原则的延伸。
@@ -1394,17 +1447,22 @@ def wake_medical(rows=None):
     自检面板与通信窗口如实显示——拦截不留痕，用户会以为诊断在照常跑。
     """
     global _MEDICAL_WOKEN, _MEDICAL_NOTE
-    if _MEDICAL_WOKEN:
+    level = "alert" if alert else "healthy"
+    if _MEDICAL_WOKEN == "alert" or (level == "healthy" and _MEDICAL_WOKEN):
         return
-    _MEDICAL_WOKEN = True
+    _MEDICAL_WOKEN = level
     try:
         script = MEDICAL_SCRIPT
         if not os.path.exists(script):
             _MEDICAL_NOTE = "医疗仓脚本未找到，本次诊断未执行"
             return
+        ok, why = verify_medical_integrity()   # 先核对哈希：信任链第一环
+        if not ok:
+            _MEDICAL_NOTE = why[:60]
+            return
         with open(script, "r", encoding="utf-8") as f:
             diag_err = _diag_ast_check(f.read())
-        if diag_err:   # 医疗仓本身被调包：不起真进程，拒绝执行并记录在案
+        if diag_err:   # 哈希对得上仍过一遍安检：防同源但结构异常的脚本
             _lineno, _reason = diag_err
             _MEDICAL_NOTE = (f"医疗仓未通过安检（第 {_lineno} 行：{_reason}），"
                              "诊断已拒绝执行")[:60]
@@ -1414,7 +1472,10 @@ def wake_medical(rows=None):
         subprocess.Popen([sys.executable, script, "--auto"],
                          cwd=os.path.dirname(script),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
-        _MEDICAL_NOTE = "已静默唤醒医疗仓诊断（报告：医疗仓_报告.md）"
+        if level == "healthy":
+            _MEDICAL_NOTE = "健康记录已上报归档（医疗仓归档/ 下按日留痕）"
+        else:
+            _MEDICAL_NOTE = "已静默唤醒医疗仓诊断（报告：医疗仓_报告.md，另存归档）"
     except Exception as e:
         _MEDICAL_NOTE = f"医疗仓唤醒失败（{type(e).__name__}），本次诊断未执行"
 
@@ -1432,6 +1493,12 @@ def render_selfcheck(surf, rows, ok_all):
         note = _MEDICAL_NOTE or "已静默唤醒医疗仓诊断（报告：医疗仓_报告.md）"
         note_color = (235, 180, 110) if note.startswith("已静默唤醒") else RED
         draw_text(surf, note, 17, note_color,
+                  topleft=(panel.x + 24, panel.y + 48))
+    elif _MEDICAL_VERIFIED is False:
+        draw_text(surf, _MEDICAL_VERIFY_NOTE, 17, RED,
+                  topleft=(panel.x + 24, panel.y + 48))
+    elif _MEDICAL_WOKEN == "healthy":
+        draw_text(surf, "健康记录已上报医疗仓归档（时间树留痕）", 17, (110, 190, 140),
                   topleft=(panel.x + 24, panel.y + 48))
     y = panel.y + 66
     for ok, text in rows:
@@ -2030,12 +2097,16 @@ def render_dev_panel(surf, info):
     elif not os.path.exists(MEDICAL_ENGINE_FILE):
         draw_text(surf, "规则引擎：脚本未找到，诊断不可用", 20, (235, 120, 100),
                   topleft=(box.x + 48, y))
+    elif _MEDICAL_VERIFIED is False:
+        draw_text(surf, fit_text(f"医疗仓：{_MEDICAL_VERIFY_NOTE}", 20, text_w), 20,
+                  (235, 120, 100), topleft=(box.x + 48, y))
     elif _MEDICAL_NOTE:
-        col = (235, 180, 110) if _MEDICAL_NOTE.startswith("已静默唤醒") else (235, 120, 100)
+        col = (235, 180, 110) if _MEDICAL_NOTE.startswith(("已静默唤醒", "健康记录")) \
+            else (235, 120, 100)
         draw_text(surf, fit_text(f"医疗仓：{_MEDICAL_NOTE}", 20, text_w), 20, col,
                   topleft=(box.x + 48, y))
     else:
-        draw_text(surf, "医疗仓：待命（自检不符时自动唤醒）", 20, (110, 190, 140),
+        draw_text(surf, "医疗仓：待命（每次自检后自动归档，健康也上报）", 20, (110, 190, 140),
                   topleft=(box.x + 48, y))
     y += 40
 
@@ -2157,10 +2228,10 @@ class CommHub:
         if self._medical_done:
             return
         self._medical_done = True
-        if _MEDICAL_WOKEN:
-            self.medical = f"通信异常（{reason}）；医疗仓已唤醒过，未重复诊断"
+        if _MEDICAL_WOKEN == "alert":   # 已按异常级唤醒过；健康上报可被异常覆盖
+            self.medical = f"通信异常（{reason}）；医疗仓已按异常级唤醒过，未重复诊断"
             return
-        wake_medical()
+        wake_medical(alert=True)
         self.medical = (f"通信异常（{reason}）→ "
                         + (_MEDICAL_NOTE or "已静默唤醒医疗仓诊断（报告：医疗仓_报告.md）"))
 
@@ -2412,8 +2483,9 @@ def render_comm_panel(surf, hub):
         draw_text(surf, state, 20, (120, 124, 136), topleft=(64, y)); y += 30
     y += 8
 
-    if hub.medical:   # 医疗体系联动留痕：琥珀=诊断已唤醒，红=诊断本身出了状况
-        col = (235, 180, 110) if "已静默唤醒" in hub.medical else (235, 120, 100)
+    if hub.medical:   # 医疗体系联动留痕：琥珀=已联动，红=联动本身出了状况
+        col = (235, 180, 110) if ("已静默唤醒" in hub.medical
+                                  or "健康记录" in hub.medical) else (235, 120, 100)
         draw_text(surf, fit_text(f"医疗体系：{hub.medical}", 18, W - 128),
                   18, col, topleft=(48, y)); y += 26
 
@@ -2448,6 +2520,7 @@ def main():
     guardian = Guardian()  # 守护层：运行时自愈，不改动理论代码
     load_extension()       # 扩展层：加载外置拓展模块（可选）
     _POS_GUARD = PositionGuard(POS_FINAL, PHASE_KEYS)  # 位置纠偏守卫
+    verify_medical_integrity()   # 启动即核对信任链第一环，面板无需等到唤醒才显示
     _ext_apis = [s["api"] for s in EXT_STATUS if s.get("api")]
     ext_overlays = [ov for _a in _ext_apis for ov in _a.overlays]  # 渲染段每帧遍历的叠加清单
     # 按键合并：本体快捷键与模块间同名键都只保留先注册的，并记录冲突
@@ -2568,8 +2641,7 @@ def main():
             page = (page - 1) % len(PAGES)
         elif ev.key == pygame.K_c:
             check = run_selfcheck()
-            if not check[1]:
-                wake_medical(check[0])
+            wake_medical(alert=not check[1])   # 通过→健康上报；不符→异常诊断
         elif ev.key in ext_keys:
             fire_ext_key(ev.key)
         return True
@@ -2584,8 +2656,7 @@ def main():
             mode, page = "principle", 0
         elif ev.key == pygame.K_c:
             check = run_selfcheck()
-            if not check[1]:
-                wake_medical(check[0])
+            wake_medical(alert=not check[1])   # 通过→健康上报；不符→异常诊断
         elif ev.key == pygame.K_d:
             dev = not dev
         elif ev.key == pygame.K_h:
