@@ -30,19 +30,21 @@ jobs:
         env:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
-        run: timeout 25 python3 -c "
-import os, sys, importlib
-os.environ.setdefault('SDL_VIDEODRIVER','dummy')
-os.environ.setdefault('SDL_AUDIODRIVER','dummy')
-sys.path.insert(0,'.')
-import pygame
-m = importlib.import_module('幻方生成动画')
-_frames = [0]
-def _flip():
-    _frames[0] += 1
-    if _frames[0] >= 50: raise SystemExit(0)
-    pygame.display.get_surface()
-pygame.display.flip = _flip
-m.main()
-print('headless OK, frames=', _frames[0])
-"
+        run: |
+          timeout 25 python3 - <<'PY'
+          import os, sys, importlib
+          os.environ.setdefault('SDL_VIDEODRIVER','dummy')
+          os.environ.setdefault('SDL_AUDIODRIVER','dummy')
+          sys.path.insert(0,'.')
+          import pygame
+          m = importlib.import_module('幻方生成动画')
+          _frames = [0]
+          def _flip():
+              _frames[0] += 1
+              if _frames[0] >= 50:
+                  raise SystemExit(0)
+              pygame.display.get_surface()
+          pygame.display.flip = _flip
+          m.main()
+          print('headless OK, frames=', _frames[0])
+          PY
