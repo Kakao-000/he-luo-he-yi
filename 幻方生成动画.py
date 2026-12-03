@@ -13,8 +13,9 @@
   E      修改中宫（输入 5 的倍数，如 10、15，回车确认）
   TAB    动画 ↔ 生成原理阅读（十页，← → 翻页）
   C      自检面板（依据理论原文逐项核对）
-  D      开发者面板（环节 / 守护层 / 扩展状态一览）
-  G      通信协议窗口（通信模块三合一：配置+节点+汇聚，并行运行）
+  D      开发者面板（环节 / 守护层 / 扩展 / 医疗体系一览）
+  G      通信协议窗口（通信模块三合一：配置+节点+汇聚，并行运行，
+         通信异常自动联动医疗仓只读诊断）
   M      背景音乐 开 / 关
   N      切换下一首背景音乐
   L      哲思字幕 开 / 关（需 幻方哲思.py）
@@ -44,7 +45,9 @@
   · 通信模块.py 三合一：配置区（节点与优先级）+ 节点代码区 + 汇聚区；
   · 与扩展同级防线：AST 安检 + 沙箱 + 注册滤网（节点数/名称/优先级/
     任务参数上限，汇聚函数先空跑试运行，跑不了的剔除）；
-  · 按 G 打开通信协议窗口，Enter 并行运行全部节点，结果汇聚主控。
+  · 按 G 打开通信协议窗口，Enter 并行运行全部节点，结果汇聚主控；
+  · 通信异常（模块被安检拦截、加载失败、节点启动/回传异常、汇聚失败）
+    自动联动医疗仓只读诊断，窗口内留痕；医疗仓照旧只报告、不改码。
 
 医疗体系（外置，可选）：
   · 健康检查.py（规则引擎）+ 医疗仓.py（静默诊断出报告），只读不改码；
@@ -78,7 +81,7 @@ pygame.init()
 # ---------------- 基本配置 ----------------
 W, H = 900, 960
 CELL = 130
-OX, OY = W // 2, H // 2 - 35   # 上移 65px：底部延伸位不压哲思字幕
+OX, OY = W // 2, H // 2 - 30  # 主体上移 60px，底部让出哲思字幕条（字幕条占 H-208～H-146），互不重叠
 FPS = 60
 SMOKE = os.environ.get("SMOKE") == "1"
 TIME_SCALE = 40 if SMOKE else 1
@@ -172,7 +175,7 @@ def draw_music_button(screen):
     return rect
 
 # ---------------- 颜色 ----------------
-BLACK    = (8, 8, 12)
+BLACK    = (0, 0, 0)
 RED      = (225, 55, 45)
 BLUE     = (80, 130, 235)
 GREEN    = (70, 195, 120)
@@ -194,6 +197,30 @@ def gpos(g):
 def ease(t):
     t = max(0.0, min(1.0, t))
     return t * t * (3 - 2 * t)
+
+def ease_glide(t):
+    """水滴式缓动：起止二阶平滑，全程无顿挫，不快不慢"""
+    t = max(0.0, min(1.0, t))
+    return t * t * t * (t * (6 * t - 15) + 10)
+
+def ease_drop(t):
+    """水珠式缓动：如荷叶上的水珠，起步果断滑出，末段柔顺滑停，不犹豫"""
+    t = max(0.0, min(1.0, t))
+    return 1.0 - (1.0 - t) ** 3
+
+def ease_suck(t):
+    """露珠归中：如自由落体，重力向内，起步即顺势加速，越坠越快，末段速度最快"""
+    t = max(0.0, min(1.0, t))
+    return t * t
+
+def absorb_shrink(t, t0=0.6, t1=0.96):
+    """归中被吸入：临近中宫时圆盘渐渐缩小，如水滴被吸进去，不在中宫旁堆积拥挤"""
+    if t <= t0:
+        return 1.0
+    if t >= t1:
+        return 0.0
+    u = (t - t0) / (t1 - t0)
+    return 1.0 - u * u * (3 - 2 * u)
 
 def clamp01(t):
     return max(0.0, min(1.0, t))
@@ -297,7 +324,6 @@ def build_segments(chains):
 
 SEGS = build_segments(CHAINS)
 SEG_T_SLOW = 0.38   # 灵魂闭环每段时长
-SEG_T_FAST = 0.12   # 回忆环节每段时长
 
 # ---------------- 字体 ----------------
 _FONTS = {}
@@ -346,18 +372,32 @@ def _num_color(disc_color, fallback=WHITE):
         return BLACK
     return fallback
 
-def draw_value(surf, v, g, color, num, alpha=1.0, num_alpha=1.0, edge=None, r=34):
+_SS = 8  # 圆点抗锯齿：先按 8 倍尺寸绘制，再平滑缩放回原尺寸，边缘柔和无锯齿
+
+def _aa_circle(surf, x, y, r, color, width=0):
+    """抗锯齿圆点：超采样绘制后平滑缩小"""
+    pad = 3
+    size = (2 * r + 2 * pad) * _SS
+    s = pygame.Surface((size, size), pygame.SRCALPHA)
+    pygame.draw.circle(s, color, (size // 2, size // 2), r * _SS, width * _SS if width else 0)
+    s = pygame.transform.smoothscale(s, (2 * r + 2 * pad, 2 * r + 2 * pad))
+    surf.blit(s, (int(x) - r - pad, int(y) - r - pad))
+
+SEMI = 0.65  # 九宫成立前，除中宫外所有圆点的半透明度
+
+def draw_value(surf, v, g, color, num, alpha=1.0, num_alpha=1.0, edge=None, r=34, num_color=None, num_size=38):
     if alpha <= 0.01:
         return
     if _POS_GUARD is not None and _POS_GUARD.active:
         g = _POS_GUARD.correct(v, g)
     x, y = gpos(g)
     disc = dim(color, alpha)
-    pygame.draw.circle(surf, disc, (int(x), int(y)), r)
+    _aa_circle(surf, x, y, r, disc)
     if edge is not None and alpha > 0.9:
-        pygame.draw.circle(surf, edge, (int(x), int(y)), r, 3)
-    if num_alpha > 0.01:
-        draw_text(surf, str(num), 38, _num_color(disc), center=(int(x), int(y) - 1), alpha=num_alpha)
+        _aa_circle(surf, x, y, r, dim(edge, alpha), width=3)
+    if num_alpha > 0.01 and num_size >= 2:
+        nc = num_color if num_color is not None else _num_color(disc)
+        draw_text(surf, str(num), num_size, nc, center=(int(x), int(y) - 1), alpha=num_alpha)
 
 def draw_glow(surf, center, radius, color, alpha):
     """柔和光晕（叠层半透明圆）"""
@@ -385,6 +425,15 @@ def draw_axes(surf, alpha):
     pygame.draw.polygon(surf, c, [(OX, 20), (OX - 5, 32), (OX + 5, 32)])
     draw_text(surf, "x", 20, dim(TEXT_C, alpha), center=(W - 34, OY - 16))
     draw_text(surf, "y", 20, dim(TEXT_C, alpha), center=(OX + 18, 34))
+    # 刻度值
+    tc = dim(TEXT_C, alpha)
+    for k in (-2, -1, 1, 2):
+        tx, _ = gpos((k, 0))
+        pygame.draw.line(surf, c, (tx, OY - 5), (tx, OY + 5), 2)
+        draw_text(surf, str(k), 16, tc, center=(tx, OY + 20))
+        _, ty = gpos((0, k))
+        pygame.draw.line(surf, c, (OX - 5, ty), (OX + 5, ty), 2)
+        draw_text(surf, str(k), 16, tc, center=(OX - 20, ty))
 
 def draw_gridbox(surf, alpha):
     """九宫格方框：覆盖内圈 3×3"""
@@ -399,29 +448,58 @@ def draw_gridbox(surf, alpha):
         py = OY - k * CELL
         pygame.draw.line(surf, c, (x1, py), (x2, py), 2)
 
-def draw_gray_marker(surf, g, alpha):
+def draw_gray_marker(surf, g, alpha, r=34):
     if alpha <= 0.01:
         return
     x, y = gpos(g)
-    pygame.draw.circle(surf, dim(GRAY, alpha), (int(x), int(y)), 34)
+    _aa_circle(surf, x, y, r, dim(GRAY, alpha))
 
 def draw_line(surf, ga, gb, color, width=2, alpha=1.0):
     if alpha <= 0.01:
         return
     pygame.draw.line(surf, dim(color, alpha), gpos(ga), gpos(gb), width)
 
+def draw_dash_line(surf, ga, gb, color, width=2, alpha=1.0, dash=10, gap=8):
+    """动态虚线：短划沿连线不断向外流动"""
+    if alpha <= 0.01:
+        return
+    ax, ay = gpos(ga)
+    bx, by = gpos(gb)
+    dx, dy = bx - ax, by - ay
+    dist = math.hypot(dx, dy)
+    if dist < 6:
+        return
+    ux, uy = dx / dist, dy / dist
+    period = dash + gap
+    off = (pygame.time.get_ticks() // 40) % period
+    c = dim(color, alpha)
+    d = off - period
+    while d < dist:
+        s = max(d, 0.0)
+        e = min(d + dash, dist)
+        if e > s:
+            pygame.draw.line(surf, c, (ax + ux * s, ay + uy * s),
+                             (ax + ux * e, ay + uy * e), width)
+        d += period
+
 def draw_ripples(surf, p):
     for k in range(3):
         t = (p * 1.1 + k * 0.34) % 1.0
         r = int(t * 400)
         a = (1 - t) * 0.55
+        if r < 60:
+            continue  # 电波在红雾之下，未荡出雾前不画
+        a *= min(1.0, (r - 60) / 50.0)  # 出雾时渐显，像从雾底浮出
         c = (int(150 * a), int(40 * a), int(40 * a))
         if c[0] > 4:
             pygame.draw.circle(surf, c, (OX, OY), r, 2)
 
 def draw_dot(surf, alpha, color=RED, r=34):
+    if alpha <= 0.01:
+        return  # 透明度为零不画盘，避免红雾里闪出黑盘
     x, y = gpos((0, 0))
-    pygame.draw.circle(surf, dim(color, alpha), (int(x), int(y)), r)
+    # 真透明度渐显：红雾从圆点背后透出，模糊点红慢慢凝清晰
+    _aa_circle(surf, x, y, r, (*color, int(alpha * 255)))
 
 # ---------------- 中宫倍数 ----------------
 N = 1  # 中宫 = 5N
@@ -435,7 +513,7 @@ TITLES = [
     "虚无 · 涟漪", "生位 · 红点凝成", "显现 · 坐标", "中宫 · 赋值 5",
     "减量 · 生四正", "增量 · 生四隅", "失衡 · 四线", "跷跷板 · 配对",
     "换位 · 二七", "换位 · 四九", "坐标转移 · 七九", "坐标转移 · 二四",
-    "边锚 · 归隅", "延伸位 · 枯萎", "归位 · 验证", "灵魂 · 闭环",
+    "边锚 · 红晕归隅", "延伸位 · 枯萎", "归位 · 验证", "灵魂 · 闭环",
     "全域 · 互联", "回忆 · 位值灵魂流转", "收敛 · 八数归一",
     "收敛 · 灰位合一", "归无 · 光晕渐暗", "循环 · 再始",
 ]
@@ -451,12 +529,12 @@ def ph_sharpen(surf, p):
     draw_dot(surf, p, RED)
 
 def ph_axes(surf, p):
-    draw_dot(surf, 1.0, RED)
     draw_axes(surf, p)
+    draw_dot(surf, 1.0, RED)
 
 def ph_num5(surf, p):
-    draw_dot(surf, 1.0, RED)
     draw_axes(surf, 1.0)
+    draw_dot(surf, 1.0, RED)
     draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1), alpha=p)
 
 def _draw_values_static(surf, visible, colors):
@@ -468,89 +546,131 @@ INNER = [1, 2, 3, 4]
 OUTER = [6, 7, 8, 9]
 
 def ph_gen_inner(surf, p):
-    draw_dot(surf, 1.0, RED)
     draw_axes(surf, 1.0)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
-    colors = {v: RED for v in range(1, 10)}
+    # 1～4 从五体内分化而出：圆点自中宫滑向正位，途中以蓝色动态虚线连着中宫，生成后虚线即消
     for idx, v in enumerate(INNER):
         t = clamp01(p * 4 - idx)
         if t > 0:
-            colors[v] = BLUE
-            draw_value(surf, v, POS_INIT[v], BLUE, d(v), alpha=ease(t))
+            pos = lerp((0, 0), POS_INIT[v], ease(t))
+            if t < 1:
+                draw_dash_line(surf, (0, 0), pos, BLUE, 2, 0.8)
+            draw_value(surf, v, pos, BLUE, d(v), alpha=SEMI * min(1.0, t * 4))
+    draw_dot(surf, 1.0, RED)
+    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
     cur = min(int(p * 4), 3)
     v = INNER[cur]
     draw_text(surf, f"{d(5)} − {d(5 - v)} = {d(v)}", 26, TEXT_C, center=(OX, H - 120))
-    draw_text(surf, "中宫以减量偏移，优先赋值四正位", 22, TEXT_C, center=(OX, H - 88))
+    draw_text(surf, "中宫以减量偏移，分化出四正位", 22, TEXT_C, center=(OX, H - 88))
 
 def ph_gen_outer(surf, p):
-    draw_dot(surf, 1.0, RED)
     draw_axes(surf, 1.0)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
-    for v in INNER:
-        draw_value(surf, v, POS_INIT[v], BLUE, d(v))
+    # 6～9 的生成：5 与正位之间亮起金色加号，新数从正位向外划出，绿色动态虚线随行，生成后加号与虚线即消
     for idx, v in enumerate(OUTER):
         t = clamp01(p * 4 - idx)
         if t > 0:
-            draw_value(surf, v, POS_INIT[v], GREEN, d(v), alpha=ease(t))
+            base = POS_INIT[v - 5]
+            st = clamp01((t - 0.15) / 0.85)
+            if st > 0:
+                pos = lerp(base, POS_INIT[v], ease(st))
+                if st < 1:
+                    draw_dash_line(surf, base, pos, GREEN, 2, 0.8)
+                draw_value(surf, v, pos, GREEN, d(v), alpha=SEMI * min(1.0, st * 4))
+    for v in INNER:
+        draw_value(surf, v, POS_INIT[v], BLUE, d(v), alpha=SEMI)
+    draw_dot(surf, 1.0, RED)
+    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    if int(p * 4) < 4:
+        t = clamp01(p * 4 - int(p * 4)) if p < 1 else 1.0
+        idx = min(int(p * 4), 3)
+        if clamp01(p * 4 - idx) > 0 and clamp01(p * 4 - idx) < 1:
+            base = POS_INIT[OUTER[idx] - 5]
+            c0, c1 = gpos((0, 0)), gpos(base)
+            mid = ((c0[0] + c1[0]) / 2, (c0[1] + c1[1]) / 2)
+            draw_text(surf, "+", 34, GOLD, center=(int(mid[0]), int(mid[1])))
     cur = min(int(p * 4), 3)
     v = OUTER[cur]
     draw_text(surf, f"{d(5)} + {d(v - 5)} = {d(v)}", 26, TEXT_C, center=(OX, H - 120))
     draw_text(surf, "中宫以正位值为增量向外延伸", 22, TEXT_C, center=(OX, H - 88))
 
 def ph_imbalance(surf, p):
-    draw_dot(surf, 1.0, RED)
     draw_axes(surf, 1.0)
+    draw_dot(surf, 1.0, RED)
     draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
     for v in INNER:
-        draw_value(surf, v, POS_INIT[v], BLUE, d(v))
+        draw_value(surf, v, POS_INIT[v], BLUE, d(v), alpha=SEMI)
     for v in OUTER:
-        draw_value(surf, v, POS_INIT[v], GREEN, d(v))
+        draw_value(surf, v, POS_INIT[v], GREEN, d(v), alpha=SEMI)
     a = ease(p)
-    draw_line(surf, (0, -2), (0, 2), RED, 2, a * 0.7)
-    draw_line(surf, (-2, 0), (2, 0), RED, 2, a * 0.7)
-    # 四线之和由规则算出：m + 5 + (5+m) = 10 + 2m
-    sums = " · ".join(str(d(10 + 2 * m)) for m in (1, 2, 3, 4))
-    draw_text(surf, f"{sums} —— 四线失衡，皆不等于 {d(15)}",
+    # 失衡不用连线：在每对 (m, 5+m) 之间标出两数之和，表示四方之和不均衡
+    IMB_OFFSET = {1: (0.55, 0), 2: (0.55, 0), 3: (0, 0.45), 4: (0, 0.45)}
+    for m in (1, 2, 3, 4):
+        mx, my = lerp(POS_INIT[m], POS_INIT[5 + m], 0.5)
+        ox_, oy_ = IMB_OFFSET[m]
+        draw_text(surf, f"{d(m)}+{d(5 + m)}={d(5 + 2 * m)}", 20, (235, 120, 100),
+                  center=(int(OX + (mx + ox_) * CELL), int(OY - (my + oy_) * CELL)), alpha=a)
+    # 两数之和由规则算出：m + (5+m) = 5 + 2m
+    sums = " · ".join(str(d(5 + 2 * m)) for m in (1, 2, 3, 4))
+    draw_text(surf, f"{sums} —— 四方失衡，皆不等于中宫两倍 {d(10)}",
               24, (235, 120, 100), center=(OX, H - 110), alpha=a)
     draw_text(surf, "以中宫为支点，低于中宫必配高于中宫的等量增量", 22, TEXT_C,
               center=(OX, H - 78), alpha=a)
 
-# 跷跷板配对：(5−k, 5+k)，文中顺序 1-9、3-7、6-4、8-2
-SEESAW = [(5 - k, 5 + k) for k in (4, 2, 1, 3)]
+# 跷跷板配对：(5−k, 5+k)，闪光顺序 1-9、2-8、3-7、4-6
+SEESAW = [(1, 9), (2, 8), (3, 7), (4, 6)]
 
 def ph_pairing(surf, p):
-    draw_dot(surf, 1.0, RED)
     draw_axes(surf, 1.0)
+    draw_dot(surf, 1.0, RED)
     draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
     for v in INNER:
-        draw_value(surf, v, POS_INIT[v], BLUE, d(v))
+        draw_value(surf, v, POS_INIT[v], BLUE, d(v), alpha=SEMI)
     for v in OUTER:
-        draw_value(surf, v, POS_INIT[v], GREEN, d(v))
-    a = ease(p)
+        draw_value(surf, v, POS_INIT[v], GREEN, d(v), alpha=SEMI)
+    # 每对：数字闪光三次 → 黄色虚线连接（只触圆盘边缘，不压圆点）→ 停一秒后消失
+    n = len(SEESAW)
+    r = 34
     for i, (x, y) in enumerate(SEESAW):
-        blink = 0.55 + 0.45 * math.sin(p * math.pi * 2 + i * 1.3)
-        draw_line(surf, POS_INIT[x], POS_INIT[y], GOLD, 2, a * blink)
-        mx, my = lerp(gpos(POS_INIT[x]), gpos(POS_INIT[y]), 0.5)
-        draw_text(surf, f"{d(x)}↔{d(y)}", 22, GOLD, center=(int(mx), int(my) - 16), alpha=a)
+        local = clamp01(p * n - i)
+        if local <= 0.0 or local >= 1.0:
+            continue
+        if local < 0.6:
+            # 前段：闪光三次，每次明灭约 0.5 秒，起止皆暗
+            flash = 0.5 - 0.5 * math.cos(2 * math.pi * 3 * (local / 0.6))
+            for v in (x, y):
+                draw_glow(surf, gpos(POS_INIT[v]), 52, GOLD, flash * 0.9)
+        else:
+            # 后半段：黄色虚线连接，从各自圆盘边缘出发，停约一秒即消
+            ax, ay = gpos(POS_INIT[x])
+            bx, by = gpos(POS_INIT[y])
+            dx, dy = bx - ax, by - ay
+            dist = math.hypot(dx, dy)
+            if dist > 2 * r + 4:
+                ux, uy = dx / dist, dy / dist
+                pa = (ax + ux * (r + 2), ay + uy * (r + 2))
+                pb = (bx - ux * (r + 2), by - uy * (r + 2))
+                ga = ((pa[0] - OX) / CELL, (OY - pa[1]) / CELL)
+                gb = ((pb[0] - OX) / CELL, (OY - pb[1]) / CELL)
+                draw_dash_line(surf, ga, gb, GOLD, 2, 0.9)
     draw_text(surf, "同增量的一对，和恒为中宫两倍：跷跷板原理", 22, TEXT_C,
-              center=(OX, H - 88), alpha=a)
+              center=(OX, H - 88))
 
-def _moving_two(surf, p, va, vb, pa, pb, qa, qb, base_colors, base_pos):
-    """两点同时出发、同时滑到对方坐标"""
+def _moving_two(surf, p, va, vb, pa, pb, qa, qb, base_colors, base_pos, easing=ease_glide):
+    """两点同时出发、同时滑到对方坐标（水珠式缓动，灵活不犹豫）"""
     draw_axes(surf, 1.0)
-    t = ease(p)
+    t = easing(p)
     for v in range(1, 10):
         if v in (va, vb):
             continue
-        draw_value(surf, v, base_pos[v], base_colors[v], d(v))
-    draw_value(surf, va, lerp(pa, qa, t), base_colors[va], d(va))
-    draw_value(surf, vb, lerp(pb, qb, t), base_colors[vb], d(vb))
+        draw_value(surf, v, base_pos[v], base_colors[v], d(v),
+                   alpha=1.0 if v == 5 else SEMI)
+    draw_value(surf, va, lerp(pa, qa, t), base_colors[va], d(va), alpha=SEMI)
+    draw_value(surf, vb, lerp(pb, qb, t), base_colors[vb], d(vb), alpha=SEMI)
 
 def ph_swap27(surf, p):
     colors = {v: (BLUE if v in INNER else GREEN) for v in range(1, 10)}
     colors[5] = RED
     _moving_two(surf, p, 2, 7, POS_INIT[2], POS_INIT[7], POS_INIT[7], POS_INIT[2],
-                colors, POS_INIT)
+                colors, POS_INIT, easing=ease_drop)
     draw_dot(surf, 1.0, RED)
     draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
     draw_text(surf, f"{d(2)} 与 {d(7)} 互调坐标", 24, TEXT_C, center=(OX, H - 88))
@@ -560,7 +680,7 @@ def ph_swap49(surf, p):
     colors[5] = RED
     pos = dict(POS_INIT)
     pos[2], pos[7] = POS_INIT[7], POS_INIT[2]
-    _moving_two(surf, p, 4, 9, pos[4], pos[9], pos[9], pos[4], colors, pos)
+    _moving_two(surf, p, 4, 9, pos[4], pos[9], pos[9], pos[4], colors, pos, easing=ease_drop)
     draw_dot(surf, 1.0, RED)
     draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
     draw_text(surf, f"{d(4)} 与 {d(9)} 互调坐标", 24, TEXT_C, center=(OX, H - 88))
@@ -590,44 +710,215 @@ def ph_t24(surf, p):
     draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
     draw_text(surf, f"因果相随：{d(2)} 与 {d(4)} 跟随转移", 24, TEXT_C, center=(OX, H - 88))
 
+# 边锚归隅：每轮一对闪光 → 该对绿虚线连出 → 下一轮；四轮后隅位标识 → 四数同时滑入
+ANCHOR_FLASH_PAIRS = [(1, 9), (4, 6), (3, 7), (8, 2)]  # 闪光顺序：一九、四六、三七、八二
+ANCHOR_LINES = [(1, 9), (4, 6), (3, 7), (8, 2)]  # 虚线顺序：一五九、四五六、三五七、八五二
+ANCHOR_FLASH_PER = 2.0  # 每对闪光 2 秒（三次明灭约 0.5 秒一次）
+ANCHOR_LINE_PER = 2.5   # 闪光后该对绿虚线连出，停 2.5 秒即消
+ANCHOR_CYCLE = ANCHOR_FLASH_PER + ANCHOR_LINE_PER  # 每轮：闪光 → 虚线
+ANCHOR_T_PAIRS = ANCHOR_CYCLE * len(ANCHOR_LINES)  # 四轮共 18 秒
+# 绿线四轮之后：洛书诸列红线演示——内四数同闪连出两条过中宫红线，再逐列闪光连线
+ANCHOR_RED_ROUNDS = [
+    ((1, 3, 9, 7), ((3, 5, 7), (1, 5, 9))),
+    ((8, 1, 6), ((8, 1, 6),)),
+    ((4, 3, 8), ((4, 3, 8),)),
+    ((4, 9, 2), ((4, 9, 2),)),
+    ((2, 7, 6), ((2, 7, 6),)),
+]
+ANCHOR_RED_FLASH = 2.0  # 每轮闪光 2 秒（三次明灭约 0.5 秒一次）
+ANCHOR_RED_LINE = 3.0   # 红色虚线持续 3 秒
+ANCHOR_RED_CYCLE = ANCHOR_RED_FLASH + ANCHOR_RED_LINE
+ANCHOR_T_RED = ANCHOR_RED_CYCLE * len(ANCHOR_RED_ROUNDS)  # 五轮共 25 秒
+ANCHOR_T_MARK = 3.6    # 隅位坐标文字约 1.5 秒后消失，小红点亮起又隐去，四数才出发
+ANCHOR_T_SLIDE = 3.6   # 四二八六同时滑向四隅（水滴式缓动）
+ANCHOR_T_WEB = 1.5     # 归隅后洛书八线绿虚线全域互联（画在圆点底下），持续 1.5 秒再交还闪切
+ANCHOR_WEB_LINES = [   # 八条洛书线：四条过中宫（一五九、三五七、四五六、二五八），四条周边（四九二、二七六、六一八、八三四）
+    (1, 5, 9), (3, 5, 7), (4, 5, 6), (2, 5, 8),
+    (4, 9, 2), (2, 7, 6), (6, 1, 8), (8, 3, 4),
+]
+ANCHOR_DUR = ANCHOR_T_PAIRS + ANCHOR_T_RED + ANCHOR_T_MARK + ANCHOR_T_SLIDE + ANCHOR_T_WEB
+ANCHOR_CORNERS = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+
+def _anchor_start_pos():
+    """t24 结束时的站位：7、9 已入对向正位，2、4 转移到 9、7 腾出的延伸位"""
+    pos = dict(POS_INIT)
+    pos[7], pos[9] = POS_FINAL[7], POS_FINAL[9]
+    pos[2], pos[4] = POS_INIT[9], POS_INIT[7]
+    return pos
+
+def _dash_seg(surf, pa, pb, color, width=4):
+    """两圆盘边缘之间的动态虚线段（r=34，两端缩进 r+2），画在圆点底下"""
+    dx, dy = pb[0] - pa[0], pb[1] - pa[1]
+    dist = math.hypot(dx, dy)
+    if dist <= 2 * 34 + 4:
+        return
+    ux, uy = dx / dist, dy / dist
+    pa2 = (pa[0] + ux * 36, pa[1] + uy * 36)
+    pb2 = (pb[0] - ux * 36, pb[1] - uy * 36)
+    ga = ((pa2[0] - OX) / CELL, (OY - pa2[1]) / CELL)
+    gb = ((pb2[0] - OX) / CELL, (OY - pb2[1]) / CELL)
+    draw_dash_line(surf, ga, gb, color, width, 0.9)
+
 def ph_anchors(surf, p):
-    t = ease(p)
-    draw_dot(surf, 1.0, RED)
+    t = p * ANCHOR_DUR
+    apos = _anchor_start_pos()
+    moving = (2, 4, 6, 8)
+    in_slide = t >= ANCHOR_T_PAIRS + ANCHOR_T_RED + ANCHOR_T_MARK
     draw_axes(surf, 1.0)
+    # 绿线四轮：每对闪光 → 该对绿虚线连出，停 2.5 秒即消；画在圆点底下，与轴线重合处加粗易辨
+    for i, (x, y) in enumerate(ANCHOR_LINES):
+        base = i * ANCHOR_CYCLE
+        # 闪光段：三次明灭约 0.5 秒一次
+        ft = (t - base) / ANCHOR_FLASH_PER
+        if 0.0 < ft < 0.75:
+            flash = 0.5 - 0.5 * math.cos(2 * math.pi * 3 * ft)
+            for v in (x, y):
+                draw_glow(surf, gpos(apos[v]), 52, GOLD, flash * 0.9)
+        # 虚线段
+        lt = t - base - ANCHOR_FLASH_PER
+        if 0.0 <= lt < ANCHOR_LINE_PER:
+            _dash_seg(surf, gpos(apos[x]), gpos(apos[y]), GREEN, 4)
+    # 红线五轮：绿线之后，洛书诸列逐轮闪光连线（画在圆点底下）
+    if ANCHOR_T_PAIRS <= t < ANCHOR_T_PAIRS + ANCHOR_T_RED:
+        rt = t - ANCHOR_T_PAIRS
+        ri = min(int(rt // ANCHOR_RED_CYCLE), len(ANCHOR_RED_ROUNDS) - 1)
+        rsub = rt - ri * ANCHOR_RED_CYCLE
+        flash_nums, red_lines = ANCHOR_RED_ROUNDS[ri]
+        if rsub < ANCHOR_RED_FLASH:
+            fsub = rsub / ANCHOR_RED_FLASH
+            if 0.0 < fsub < 0.75:
+                flash = 0.5 - 0.5 * math.cos(2 * math.pi * 3 * fsub)
+                for v in flash_nums:
+                    draw_glow(surf, gpos(apos[v]), 52, GOLD, flash * 0.9)
+        else:
+            for line in red_lines:
+                for a, b in zip(line, line[1:]):
+                    _dash_seg(surf, gpos(apos[a]), gpos(apos[b]), RED, 4)
+    # 归隅之后：洛书八线绿虚线全域互联（画在圆点底下），持续 1.5 秒后交还闪切
+    T_WEB0 = ANCHOR_T_PAIRS + ANCHOR_T_RED + ANCHOR_T_MARK + ANCHOR_T_SLIDE
+    if t >= T_WEB0:
+        wt = t - T_WEB0
+        wf = clamp01(wt / 0.3) * clamp01((ANCHOR_T_WEB - wt) / 0.3)
+        if wf > 0.01:
+            wpos = dict(apos)
+            for v in moving:
+                wpos[v] = POS_FINAL[v]  # 滑入已完成，四数已在四隅
+            wc = dim(GREEN, wf)
+            for line in ANCHOR_WEB_LINES:
+                for a, b in zip(line, line[1:]):
+                    _dash_seg(surf, gpos(wpos[a]), gpos(wpos[b]), wc, 4)
+    draw_dot(surf, 1.0, RED)
     draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
-    for v in (1, 3, 7, 9):
-        draw_value(surf, v, POS_FINAL[v], BLUE if v in INNER else GREEN, d(v))
-    # 边锚起点由规则推出：2、4 转移到 9、7 腾出的延伸位，6、8 未动
-    moves = {2: (POS_INIT[9], POS_FINAL[2]), 4: (POS_INIT[7], POS_FINAL[4]),
-             6: (POS_INIT[6], POS_FINAL[6]), 8: (POS_INIT[8], POS_FINAL[8])}
-    for v, (a, b) in moves.items():
-        draw_value(surf, v, lerp(a, b, t), GREEN, d(v))
-    draw_text(surf, "四个重复数如水滴般滑入四隅", 24, TEXT_C, center=(OX, H - 88))
+    # 静态数：滑入阶段边锚离位，由下方滑入分支接手；中宫由上方红点呈现，不在此重复绘制
+    for v in range(1, 10):
+        if v == 5:
+            continue
+        if in_slide and v in moving:
+            continue
+        draw_value(surf, v, apos[v], BLUE if v in INNER else GREEN, d(v), alpha=SEMI)
+    if t < ANCHOR_T_PAIRS:
+        # 中宫流动红晕：贯穿四轮，首尾渐显渐隐
+        ft = t / ANCHOR_T_PAIRS
+        fade = clamp01(ft * 8) * clamp01((1.0 - ft) * 8)
+        for k in range(3):
+            ph = ft * 4 * math.pi + k * 2.09
+            rr = 46 + 14 * math.sin(ph)
+            aa = (0.26 + 0.16 * math.sin(ph + 1.0)) * fade
+            if aa > 0.01:
+                draw_glow(surf, gpos((0, 0)), int(rr), RED, aa)
+        # 当前轮字幕：闪光段与虚线段各有提示，虚线段亮出算式
+        i = min(int(t // ANCHOR_CYCLE), len(ANCHOR_LINES) - 1)
+        x, y = ANCHOR_LINES[i]
+        sub = t - i * ANCHOR_CYCLE
+        if sub < ANCHOR_FLASH_PER:
+            draw_text(surf, f"对径之对闪光：{d(x)}·{d(y)}，和皆为中宫两倍", 24, TEXT_C,
+                      center=(OX, H - 88))
+        else:
+            draw_text(surf, f"{d(x)} + {d(5)} + {d(y)} = {d(15)}", 30, GOLD,
+                      center=(OX, H - 132))
+            draw_text(surf, f"对径绿线相连：{d(x)}·{d(5)}·{d(y)}，过中宫", 24, TEXT_C,
+                      center=(OX, H - 88))
+    elif t < ANCHOR_T_PAIRS + ANCHOR_T_RED:
+        # 红线五轮字幕：闪光段报数，虚线段报列与和
+        rt = t - ANCHOR_T_PAIRS
+        ri = min(int(rt // ANCHOR_RED_CYCLE), len(ANCHOR_RED_ROUNDS) - 1)
+        rsub = rt - ri * ANCHOR_RED_CYCLE
+        flash_nums, red_lines = ANCHOR_RED_ROUNDS[ri]
+        if rsub < ANCHOR_RED_FLASH:
+            nums = "·".join(str(d(v)) for v in flash_nums)
+            draw_text(surf, f"{nums} 同时闪光", 24, TEXT_C, center=(OX, H - 88))
+        elif ri == 0:
+            draw_text(surf, f"红线连出：{d(3)}·{d(5)}·{d(7)} 与 {d(1)}·{d(5)}·{d(9)}，和皆为 {d(15)}",
+                      24, TEXT_C, center=(OX, H - 88))
+        else:
+            ln = red_lines[0]
+            draw_text(surf, f"红线相连：{d(ln[0])}·{d(ln[1])}·{d(ln[2])}，和为 {d(15)}",
+                      24, TEXT_C, center=(OX, H - 88))
+    else:
+        mt = t - ANCHOR_T_PAIRS - ANCHOR_T_RED
+        if mt < 2.0:
+            # 隅位先显示坐标文字：淡入、保持约 1.5 秒、淡出
+            ma = clamp01(mt / 0.25) * clamp01((2.0 - mt) / 0.25)
+            for cx, cy in ANCHOR_CORNERS:
+                px, py = gpos((cx, cy))
+                draw_text(surf, f"({cx}, {cy})", 22, dim(GOLD, ma), center=(px, py - 26))
+            draw_text(surf, "四隅位亮出各自坐标", 24, TEXT_C, center=(OX, H - 88))
+        elif mt < ANCHOR_T_MARK:
+            # 坐标文字隐去后小红点亮起又隐去，四数在其消失后才出发
+            dt_ = mt - 2.0
+            da = clamp01(dt_ / 0.4) * clamp01((ANCHOR_T_MARK - 2.0 - dt_) / 0.4)
+            if da > 0.01:
+                for cx, cy in ANCHOR_CORNERS:
+                    px, py = gpos((cx, cy))
+                    _aa_circle(surf, px, py, 10, dim(RED, da))
+            draw_text(surf, "隅位小红点亮起，隐去后归隅", 24, TEXT_C, center=(OX, H - 88))
+        elif mt < ANCHOR_T_MARK + ANCHOR_T_SLIDE:
+            # 四二八六同时滑入四隅：如荷叶上的水珠滑动，颜色不变，原位圆盘不消失、随行渐灰
+            e = ease_drop(clamp01((mt - ANCHOR_T_MARK) / ANCHOR_T_SLIDE))
+            for v in moving:
+                oc = BLUE if v in INNER else GREEN
+                draw_value(surf, v, apos[v], mix(oc, GRAY, e), d(v),
+                           alpha=SEMI, num_alpha=0.0)
+            for v in moving:
+                draw_value(surf, v, lerp(apos[v], POS_FINAL[v], e),
+                           BLUE if v in INNER else GREEN, d(v), alpha=SEMI)
+            draw_text(surf, "四二八六同时滑入四隅，原位渐灰", 24, TEXT_C, center=(OX, H - 88))
+        else:
+            # 互连成网：四数已归隅，原位灰盘延续，九数绿虚线互连（线已画在圆点底下）
+            for v in moving:
+                draw_value(surf, v, apos[v], GRAY, d(v), alpha=SEMI, num_alpha=0.0)
+            for v in moving:
+                draw_value(surf, v, POS_FINAL[v],
+                           BLUE if v in INNER else GREEN, d(v), alpha=SEMI)
+            draw_text(surf, f"八线绿虚线全域互联，和皆为 {d(15)}", 24, TEXT_C, center=(OX, H - 88))
 
 def ph_wither(surf, p):
-    draw_dot(surf, 1.0, RED)
     draw_axes(surf, 1.0)
+    draw_dot(surf, 1.0, RED)
     draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
     for v in range(1, 10):
-        draw_value(surf, v, POS_FINAL[v], BLUE if v in INNER else GREEN, d(v))
+        if v == 5:
+            continue  # 中宫由上方红点呈现，不随位值变色
+        draw_value(surf, v, POS_FINAL[v], BLUE if v in INNER else GREEN, d(v),
+                   alpha=SEMI)
     for g in EXT:
-        draw_gray_marker(surf, g, ease(p))
-    draw_text(surf, "位值归于无，延伸位枯萎变灰", 24, TEXT_C, center=(OX, H - 88), alpha=p)
+        # 归隅途中原位已开始渐灰，此处由半灰续至全灰，中途不消失
+        draw_gray_marker(surf, g, SEMI + (1 - SEMI) * ease(p))
+    draw_text(surf, "延伸位化为灰，位值归于无", 24, TEXT_C, center=(OX, H - 88), alpha=p)
 
 def ph_verify(surf, p):
     t = ease(p)
-    draw_dot(surf, 1.0, mix(RED, YELLOW, t))
     draw_axes(surf, 1.0)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
-    draw_gridbox(surf, t)
+    # 九宫一成立即整批闪切，无高亮过渡：八盘白底黑字，中宫金底黑字
+    draw_dot(surf, 1.0, GOLD)
+    draw_text(surf, str(d(5)), 38, BLACK, center=(OX, OY - 1))
     for g in EXT:
         draw_gray_marker(surf, g, 1.0)
     for v in range(1, 10):
-        c = mix(BLUE if v in INNER else GREEN, WHITE, t)
-        edge = None
-        if t > 0.6:
-            edge = BLUE if v in INNER else GREEN
-        draw_value(surf, v, POS_FINAL[v], c, d(v), edge=edge)
+        if v == 5:
+            continue
+        draw_value(surf, v, POS_FINAL[v], WHITE, d(v),
+                   edge=BLUE if v in INNER else GREEN, num_color=BLACK)
     # 八条线由终局方阵现场算出：三行、三列、两对角，和皆为 15
     inv = {p: v for v, p in POS_FINAL.items()}
     line_pts = [[(-1, -1), (0, -1), (1, -1)], [(-1, 0), (0, 0), (1, 0)], [(-1, 1), (0, 1), (1, 1)],
@@ -650,103 +941,104 @@ def _walker_state(dur, seg_t):
 
 def draw_walk(surf, dur, seg_t, trail_color, dot_color, base_alpha=1.0):
     si, frac, _ = _walker_state(dur, seg_t)
-    for i in range(si):
-        a, b = SEGS[i]
-        draw_line(surf, a, b, trail_color, 2, 0.5 * base_alpha)
+    # 跑动时整条链路显示，跑完本段链路才消失，下一段随即出现
+    # 轨迹宽度约为小黄点半径的一半，黄点青点一致
     a, b = SEGS[si]
-    draw_line(surf, a, lerp(a, b, frac), dot_color, 3, 0.9 * base_alpha)
+    draw_line(surf, a, b, trail_color, 5, 0.9 * base_alpha)
     pos = lerp(gpos(a), gpos(b), frac)
     draw_glow(surf, pos, 10, dot_color, 0.8 * base_alpha)
-    pygame.draw.circle(surf, dot_color, (int(pos[0]), int(pos[1])), 11)
+    _aa_circle(surf, pos[0], pos[1], 11, dot_color)
 
 def ph_soul(surf, p, dur):
-    draw_dot(surf, 1.0, YELLOW)
     draw_axes(surf, 1.0)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
-    draw_gridbox(surf, 1.0)
+    # 中宫已随九宫成立闪切为金黄；小黄点与链路画在数字圆点之下，只在圆点之间显形
+    draw_walk(surf, dur, SEG_T_SLOW, DIM_GOLD, YELLOW)
     for g in EXT:
         draw_gray_marker(surf, g, 1.0)
+    draw_dot(surf, 1.0, GOLD)
+    draw_text(surf, str(d(5)), 38, BLACK, center=(OX, OY - 1))
     for v in range(1, 10):
         edge = BLUE if v in INNER else GREEN
         if v == 5:
-            draw_value(surf, v, POS_FINAL[v], YELLOW, d(v))
+            draw_value(surf, v, POS_FINAL[v], GOLD, d(v), num_color=BLACK)
         else:
             draw_value(surf, v, POS_FINAL[v], WHITE, d(v), edge=edge)
-    draw_walk(surf, dur, SEG_T_SLOW, DIM_GOLD, YELLOW)
     draw_text(surf, "位值灵魂沿 15 条闭环流转", 22, TEXT_C, center=(OX, H - 88))
 
 def ph_network(surf, p):
-    draw_dot(surf, 1.0, YELLOW)
     draw_axes(surf, 1.0)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
-    draw_gridbox(surf, 1.0)
-    for g in EXT:
-        draw_gray_marker(surf, g, 1.0)
-    for v in range(1, 10):
-        edge = BLUE if v in INNER else GREEN
-        if v == 5:
-            draw_value(surf, v, POS_FINAL[v], YELLOW, d(v))
-        else:
-            draw_value(surf, v, POS_FINAL[v], WHITE, d(v), edge=edge)
     flash = 0.45 + 0.55 * abs(math.sin(p * math.pi * 3))
+    # 金色米字方格：外环顺次相连 + 四条过中宫直线，画在圆点之下
     ring_pts = [POS_FINAL[v] for v in RING] + [POS_FINAL[RING[0]]]
     for i in range(len(ring_pts) - 1):
         draw_line(surf, ring_pts[i], ring_pts[i + 1], GOLD, 2, flash)
-    for tri in CENTER_LINES:
-        draw_line(surf, POS_FINAL[tri[0]], POS_FINAL[tri[2]], GOLD, 2, flash)
-    draw_text(surf, "全域互联，中宫运转", 22, TEXT_C, center=(OX, H - 88), alpha=flash)
-
-def ph_memwalk(surf, p, dur):
-    draw_dot(surf, 1.0, YELLOW)
-    draw_axes(surf, 1.0)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
-    draw_gridbox(surf, 1.0)
+    for a, _mid, b in CENTER_LINES:
+        draw_line(surf, POS_FINAL[a], POS_FINAL[b], GOLD, 2, flash)
     for g in EXT:
         draw_gray_marker(surf, g, 1.0)
+    draw_dot(surf, 1.0, GOLD)
+    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
     for v in range(1, 10):
         edge = BLUE if v in INNER else GREEN
         if v == 5:
-            draw_value(surf, v, POS_FINAL[v], YELLOW, d(v))
+            draw_value(surf, v, POS_FINAL[v], GOLD, d(v))
         else:
             draw_value(surf, v, POS_FINAL[v], WHITE, d(v), edge=edge)
-    ring_pts = [POS_FINAL[v] for v in RING] + [POS_FINAL[RING[0]]]
-    for i in range(len(ring_pts) - 1):
-        draw_line(surf, ring_pts[i], ring_pts[i + 1], GOLD, 2, 0.35)
-    for tri in CENTER_LINES:
-        draw_line(surf, POS_FINAL[tri[0]], POS_FINAL[tri[2]], GOLD, 2, 0.35)
+    draw_text(surf, "全域互联，中宫运转", 22, TEXT_C, center=(OX, H - 88), alpha=flash)
+
+def ph_memwalk(surf, p, dur):
+    draw_axes(surf, 1.0)
+    # 小青点与链路同样画在圆点之下：只在圆点之间显形，不遮盖任何圆点
+    # 全域互联的外框轨迹不带入本环节：小青点跑时画面只剩九宫与链路
     draw_walk(surf, dur, SEG_T_FAST, SOUL, SOUL)
+    for g in EXT:
+        draw_gray_marker(surf, g, 1.0)
+    draw_dot(surf, 1.0, GOLD)
+    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    for v in range(1, 10):
+        edge = BLUE if v in INNER else GREEN
+        if v == 5:
+            draw_value(surf, v, POS_FINAL[v], GOLD, d(v))
+        else:
+            draw_value(surf, v, POS_FINAL[v], WHITE, d(v), edge=edge)
     draw_text(surf, "回忆：位值灵魂快速重走 15 条链路", 22, TEXT_C, center=(OX, H - 88))
 
 def ph_conv8(surf, p):
-    t = ease(p)
-    draw_axes(surf, 1 - t)
-    draw_gridbox(surf, 1 - t)
-    draw_dot(surf, 1.0, YELLOW)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1), alpha=1 - t)
+    t = ease_suck(p)
+    s = absorb_shrink(t)
+    draw_axes(surf, 1 - p)
     for g in EXT:
         draw_gray_marker(surf, g, 1.0)
     for v in range(1, 10):
         if v == 5:
             continue
         pos = lerp(POS_FINAL[v], (0, 0), t)
-        draw_value(surf, v, pos, WHITE, d(v), alpha=1 - t * 0.6, num_alpha=1 - t)
-    draw_text(surf, "八数收敛，数字随移动渐渐隐去", 22, TEXT_C, center=(OX, H - 88))
+        # 如露珠滑入中宫：全程不透明不渐隐，临近中宫被吸入缩小，不堆积拥挤
+        if s > 0.01:
+            draw_value(surf, v, pos, WHITE, d(v), r=max(1, int(34 * s)), num_size=int(38 * s))
+    # 八数收敛到中宫圆点下方：圆点最后画，盖在收敛数之上
+    draw_dot(surf, 1.0, GOLD)
+    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, "八数收敛，如露珠滑入中宫合为一体", 22, TEXT_C, center=(OX, H - 88))
 
 def ph_convgray(surf, p):
-    t = ease(p)
-    fade = 1.0 if p < 0.7 else 1 - (p - 0.7) / 0.3
-    draw_dot(surf, 1.0, YELLOW)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    t = ease_suck(p)
     for g in EXT:
         pos = lerp(g, (0, 0), t)
-        draw_gray_marker(surf, pos, clamp01(fade))
+        # 灰位同样如露珠滑入中宫：尺寸不变、全程不渐隐，快速被中宫圆点盖住合一
+        draw_gray_marker(surf, pos, 1.0)
+    # 灰位同样收敛到中宫圆点下方：圆点画在灰位之上
+    draw_dot(surf, 1.0, GOLD)
+    # 收敛完毕后，中宫数字五渐渐消失
+    five_a = 1.0 if t < 0.6 else clamp01(1 - (t - 0.6) / 0.4)
+    if five_a > 0.01:
+        draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1), alpha=five_a)
     draw_text(surf, "四个灰位如水般流入中宫，与中宫合一", 22, TEXT_C, center=(OX, H - 88))
 
 def ph_white(surf, p):
-    if p < 0.35:
-        c = mix(YELLOW, GOLD, p / 0.35)
-    elif p < 0.7:
-        c = mix(GOLD, WHITE, (p - 0.35) / 0.35)
+    # 中宫归隅后已是金黄，此处由金黄渐白
+    if p < 0.7:
+        c = mix(GOLD, WHITE, p / 0.7)
     else:
         c = WHITE
     fade = 1.0 if p < 0.75 else 1 - (p - 0.75) / 0.25
@@ -759,8 +1051,9 @@ def ph_rest(surf, p):
     pass
 
 # ---------------- 环节表 ----------------
-SOUL_DUR = len(SEGS) * SEG_T_SLOW + 1.0
-MEM_DUR = len(SEGS) * SEG_T_FAST + 0.8
+SOUL_DUR = len(SEGS) * SEG_T_SLOW + 1.0      # 中宫已闪切为金，小黄点环节开始即出发
+MEM_DUR = SOUL_DUR * 0.15                    # 小青点用时约为小黄点的 15%
+SEG_T_FAST = (MEM_DUR - 0.8) / len(SEGS)     # 速度约为小黄点的数倍，非常快
 
 PHASES = [
     ("ripples", 4.5, ph_ripples),
@@ -770,19 +1063,19 @@ PHASES = [
     ("gen_inner", 6.0, ph_gen_inner),
     ("gen_outer", 6.0, ph_gen_outer),
     ("imbalance", 5.0, ph_imbalance),
-    ("pairing", 5.0, ph_pairing),
-    ("swap27", 2.6, ph_swap27),
-    ("swap49", 2.6, ph_swap49),
-    ("t79", 2.6, ph_t79),
-    ("t24", 2.6, ph_t24),
-    ("anchors", 4.5, ph_anchors),
+    ("pairing", 10.0, ph_pairing),
+    ("swap27", 2.27, ph_swap27),
+    ("swap49", 2.27, ph_swap49),
+    ("t79", 2.36, ph_t79),
+    ("t24", 3.14, ph_t24),
+    ("anchors", ANCHOR_DUR, ph_anchors),
     ("wither", 3.0, ph_wither),
     ("verify", 5.0, ph_verify),
     ("soul", SOUL_DUR, None),
     ("network", 3.5, ph_network),
     ("memwalk", MEM_DUR, None),
-    ("conv8", 4.5, ph_conv8),
-    ("convgray", 4.5, ph_convgray),
+    ("conv8", 3.8, ph_conv8),
+    ("convgray", 3.8, ph_convgray),
     ("white", 7.0, ph_white),
     ("rest", 1.2, ph_rest),
 ]
@@ -796,9 +1089,9 @@ def dpos(g):
 
 def dvalue(surf, v, g, color, r=22, edge=None):
     x, y = dpos(g)
-    pygame.draw.circle(surf, color, (int(x), int(y)), r)
+    _aa_circle(surf, x, y, r, color)
     if edge:
-        pygame.draw.circle(surf, edge, (int(x), int(y)), r, 2)
+        _aa_circle(surf, x, y, r, edge, width=2)
     draw_text(surf, str(d(v)), 20, WHITE, center=(int(x), int(y)))
 
 def dline(surf, ga, gb, color, width=2):
@@ -942,12 +1235,12 @@ PAGES = [
         "7、9 转入对向正位，",
         "2、4 因果相随转移。",
     ], diag_swap),
-    ("边锚 · 归隅", [
+    ("边锚 · 红晕归隅", [
         "四组平衡数中重复的",
         "2、4、6、8 是四个边锚。",
         "边锚的隅位 =",
         "所属两条支点线的交点。",
-        "四数如水滴滑入四隅。",
+        "红晕闪光后，四数同时滑入四隅。",
     ], diag_corners),
     ("归位 · 验证", [
         "八数归位，方阵成立。",
@@ -1049,6 +1342,9 @@ def run_selfcheck():
 
 _MEDICAL_WOKEN = False   # 医疗仓每次运行只唤醒一次，避免反复起子进程
 _MEDICAL_NOTE = ""       # 最近一次唤醒的真实结果——拦截也要留痕，面板如实显示
+_MEDICAL_DIR = os.path.dirname(os.path.abspath(__file__))
+MEDICAL_SCRIPT = os.path.join(_MEDICAL_DIR, "医疗仓.py")
+MEDICAL_ENGINE_FILE = os.path.join(_MEDICAL_DIR, "健康检查.py")
 
 # 诊断脚本的 AST 安检：医疗仓.py 会以真进程跑、健康检查.py 会被医疗仓
 # 普通 import——它们和扩展一样是同目录可替换的 .py，信任等级相同，
@@ -1089,20 +1385,20 @@ def _diag_ast_check(src):
     return None
 
 
-def wake_medical(rows):
-    """自检发现不符项时，静默唤醒医疗仓（后台扫描 + 出报告 + 上传飞书）。
+def wake_medical(rows=None):
+    """自检或通信层发现异常时，静默唤醒医疗仓（后台扫描 + 出报告）。
 
     只读诊断，绝不改写源码；脚本缺失、依赖缺失、子进程失败一律吞掉，
     本体照常运行——这是「本体不被外挂拖垮」原则的延伸。
     但「吞掉」不等于「装作没发生」：每种结局都写进 _MEDICAL_NOTE，
-    自检面板如实显示——拦截不留痕，用户会以为诊断在照常跑。
+    自检面板与通信窗口如实显示——拦截不留痕，用户会以为诊断在照常跑。
     """
     global _MEDICAL_WOKEN, _MEDICAL_NOTE
     if _MEDICAL_WOKEN:
         return
     _MEDICAL_WOKEN = True
     try:
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "医疗仓.py")
+        script = MEDICAL_SCRIPT
         if not os.path.exists(script):
             _MEDICAL_NOTE = "医疗仓脚本未找到，本次诊断未执行"
             return
@@ -1679,8 +1975,8 @@ def load_extension():
 
 
 def render_dev_panel(surf, info):
-    """开发者面板（D 键）：环节、守护层、扩展状态一览。"""
-    box = pygame.Rect(W // 2 - 330, H // 2 - 340, 660, 680)
+    """开发者面板（D 键）：环节、守护层、扩展、医疗体系状态一览。"""
+    box = pygame.Rect(W // 2 - 330, H // 2 - 360, 660, 720)
     surf.fill((10, 12, 18), box)
     pygame.draw.rect(surf, (90, 150, 220), box, 2)
     draw_text(surf, "开发者面板", 28, (120, 180, 255), center=(W // 2, box.y + 36), bold=True)
@@ -1726,6 +2022,23 @@ def render_dev_panel(surf, info):
         elif st["error"]:
             draw_text(surf, fit_text("  " + st["error"], 18, text_w),
                       18, (235, 120, 100), topleft=(box.x + 60, y)); y += 26
+    # 医疗体系状态：静默部件也要在家底总览里占一行
+    draw_text(surf, "—— 医疗体系 ——", 20, GOLD, topleft=(box.x + 30, y)); y += 34
+    if not os.path.exists(MEDICAL_SCRIPT):
+        draw_text(surf, "医疗仓：脚本未找到，诊断不可用", 20, (235, 120, 100),
+                  topleft=(box.x + 48, y))
+    elif not os.path.exists(MEDICAL_ENGINE_FILE):
+        draw_text(surf, "规则引擎：脚本未找到，诊断不可用", 20, (235, 120, 100),
+                  topleft=(box.x + 48, y))
+    elif _MEDICAL_NOTE:
+        col = (235, 180, 110) if _MEDICAL_NOTE.startswith("已静默唤醒") else (235, 120, 100)
+        draw_text(surf, fit_text(f"医疗仓：{_MEDICAL_NOTE}", 20, text_w), 20, col,
+                  topleft=(box.x + 48, y))
+    else:
+        draw_text(surf, "医疗仓：待命（自检不符时自动唤醒）", 20, (110, 190, 140),
+                  topleft=(box.x + 48, y))
+    y += 40
+
     draw_text(surf, "外挂模块与本文件同目录，均为可选", 18, (120, 124, 136),
               topleft=(box.x + 48, y))
 
@@ -1817,6 +2130,7 @@ PROTOCOLS = [          # 协议表：(名称, 优先级)，数字越小越优先
     ("任务", 2),
     ("结果", 3),
     ("汇聚", 4),
+    ("退出", 5),       # 节点进程结束的通知（内部协议）：排在结果之后，避免误判
 ]
 
 
@@ -1834,6 +2148,21 @@ class CommHub:
         self.agg_fn = None     # 通信模块的汇聚函数（可选）
         self.log = []          # 最近消息 [(协议, 文本)]
         self.note = ""
+        self.medical = ""      # 医疗体系联动留痕（通信层异常 → 只读诊断）
+        self._medical_done = False  # 每次绑定/运行至多联动一次，避免刷屏
+
+    # ---- 医疗体系联动（只读） ----
+    def _medical(self, reason):
+        """通信层异常 → 留痕 + 唤醒医疗仓诊断。只报告，不动代码。"""
+        if self._medical_done:
+            return
+        self._medical_done = True
+        if _MEDICAL_WOKEN:
+            self.medical = f"通信异常（{reason}）；医疗仓已唤醒过，未重复诊断"
+            return
+        wake_medical()
+        self.medical = (f"通信异常（{reason}）→ "
+                        + (_MEDICAL_NOTE or "已静默唤醒医疗仓诊断（报告：医疗仓_报告.md）"))
 
     # ---- 绑定 ----
     def _check_config(self, sandbox):
@@ -1889,6 +2218,7 @@ class CommHub:
         """读取 通信模块.py（可选，同样过安全滤网的沙箱）。"""
         self.nodes, self.queue, self.log = [], [], []
         self.final, self.agg_note, self.note = None, "", ""
+        self.medical, self._medical_done = "", False
         self.running = False
         self.agg_fn = None
         if not os.path.exists(COMM_MODULE_FILE):
@@ -1902,6 +2232,7 @@ class CommHub:
                 self.nodes = []
                 _lineno, _reason = ast_err
                 self.note = f"通信模块被安全滤网拦截（第 {_lineno} 行：{_reason}）"[:70]
+                self._medical(f"模块被安检拦截，第 {_lineno} 行")
                 return
             sandbox = _ext_make_sandbox()
             exec(compile(src, COMM_MODULE_FILE, "exec"), sandbox)
@@ -1915,6 +2246,7 @@ class CommHub:
         except Exception as e:
             self.nodes = []
             self.note = f"模块加载失败（已隔离）：{type(e).__name__}: {e}"[:70]
+            self._medical(f"模块加载失败（{type(e).__name__}）")
 
     # ---- 收发 ----
     def _log(self, proto, text):
@@ -1954,6 +2286,9 @@ class CommHub:
                               json.dumps(msg, ensure_ascii=False)[:44], msg)
         except Exception:
             pass
+        # 输出流结束 = 节点进程退出。排在结果之后入队：正常节点先出结果再退出，
+        # 崩溃节点没有结果，凭这条通知把「运行中」落成「失败」，运行才收得了尾。
+        self._enqueue("退出", nd["name"], "节点进程已退出", {"type": "exit"})
 
     # ---- 并行运行 ----
     def start(self):
@@ -1977,6 +2312,8 @@ class CommHub:
         self.running = ok > 0
         if self.running:
             self._log("通名", f"并行运行启动：{ok} 个节点（按优先级领任务）")
+        if ok < len(self.nodes):
+            self._medical("节点启动失败")
 
     def stop(self):
         for nd in self.nodes:
@@ -1995,7 +2332,11 @@ class CommHub:
         while self.queue:
             prio, _seq, proto, node_name, summary, data = heapq.heappop(self.queue)
             self._log(proto, f"{node_name} → 主控：{summary}")
-            if proto == "结果" and isinstance(data, dict):
+            if proto == "退出":
+                nd = next((n for n in self.nodes if n["name"] == node_name), None)
+                if nd is not None and nd["state"] == "运行中":
+                    nd["state"] = "失败"   # 进程退了却没回传结果：按异常退出处理
+            elif proto == "结果" and isinstance(data, dict):
                 nd = next((n for n in self.nodes if n["name"] == node_name), None)
                 if nd is not None:
                     nd["result"] = data.get("value", data)
@@ -2006,6 +2347,10 @@ class CommHub:
                 if nd["state"] == "运行中":
                     nd["state"] = "失败"
             self.running = False
+            bad = [nd["name"] for nd in self.nodes
+                   if nd["state"] in ("失败", "发送失败")]
+            if bad:
+                self._medical(f"节点异常退出：{'、'.join(bad[:3])}")
             self._aggregate()
 
     def _aggregate(self):
@@ -2019,6 +2364,7 @@ class CommHub:
             except Exception:
                 self.final = {"results": results}
                 self.agg_note = "汇聚函数执行失败，保留原始结果"
+                self._medical("汇聚函数执行失败")
         else:
             total = sum(r["value"] for r in results if isinstance(r["value"], (int, float)))
             self.final = {"results": results, "sum": total}
@@ -2064,6 +2410,12 @@ def render_comm_panel(surf, hub):
     else:
         state = "并行运行中，等待各节点回传…" if hub.running else "等待启动并行运行"
         draw_text(surf, state, 20, (120, 124, 136), topleft=(64, y)); y += 30
+    y += 8
+
+    if hub.medical:   # 医疗体系联动留痕：琥珀=诊断已唤醒，红=诊断本身出了状况
+        col = (235, 180, 110) if "已静默唤醒" in hub.medical else (235, 120, 100)
+        draw_text(surf, fit_text(f"医疗体系：{hub.medical}", 18, W - 128),
+                  18, col, topleft=(48, y)); y += 26
 
     hint = "Enter 启动/停止并行运行 · B 重新绑定 · G/ESC 关闭"
     if hub.note and not hub.nodes:
