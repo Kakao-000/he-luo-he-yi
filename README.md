@@ -107,10 +107,13 @@ he-luo-he-yi/
 ├── 幻方哲思.py               # 哲思字幕模块（L 键开关）
 ├── 通信模块.py               # 通信协议三合一示例（G 键）
 ├── 健康检查.py               # 8 条 AST 规则的代码静态检查工具
+├── scripts/traffic_snapshot.py # 每日流量快照脚本（由 workflow 调用）
 ├── requirements.txt
 ├── LICENSE                   # GPL-3.0
 ├── README.md
-├── .github/workflows/test.yml # GitHub Actions：push / PR 自动跑健康检查 + SMOKE + headless 渲染
+├── .github/workflows/test.yml    # push / PR 自动跑健康检查 + SMOKE + headless 渲染
+├── .github/workflows/traffic.yml # 每天 20:30 抓取流量数据，提交 stats/traffic.json
+├── stats/traffic.json        # 公开的每日流量快照（无需 token 即可读取）
 └── docs/
     ├── demo.gif              # 演示动图（约 10 秒，仓库首页首图）
     ├── hero.png              # 静态封面图（备用）
