@@ -5,10 +5,12 @@
 平时保持静默：不随程序启动，只在内置自检（C 键面板）发现「不符项」时被唤醒，
 或由你手动运行。
 
-一次诊断做三件事：
+一次诊断做四件事：
   1. 静态规范扫描：复用 健康检查.py 的规则引擎，扫全部 .py 源码
   2. 复跑运行时自检：子进程跑 SMOKE=1，抓「站位 / 幻和 / 闭环」这类数据问题
   3. 合并成诊断报告（markdown），只写本地，不上传任何地方
+  4. 归档：每次诊断在 `医疗仓归档/年/月/` 留一份带时间戳的报告，永不覆盖，
+     并重建 `医疗仓归档/时间树.md`——按年/月/日锚定，供综合会诊对比
 
 用法：
   python3 医疗仓.py             # 诊断并出报告
@@ -19,6 +21,7 @@
 不会向飞书或任何外部服务发送数据。
 """
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -26,6 +29,12 @@ import time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 REPORT_PATH = os.path.join(BASE, "医疗仓_报告.md")
+
+# 归档区：每次诊断留一份不可覆盖的历史，按年月落盘，并维护一棵时间树索引。
+# 只写本地，不上传任何外部服务；目录已在 .gitignore 中排除。
+ARCHIVE_DIR = os.path.join(BASE, "医疗仓归档")
+INDEX_PATH = os.path.join(ARCHIVE_DIR, "索引.jsonl")
+TREE_PATH = os.path.join(ARCHIVE_DIR, "时间树.md")
 
 # 规则引擎完整性基线：健康检查.py 的 SHA-256。
 # 若合法更新了健康检查.py，用下面命令刷新此常量（基线写死在本脚本里，
@@ -175,6 +184,9 @@ def build_report(findings, rules, rt_ok, rt_fails, rt_note, engine_note):
     if findings is None:
         lines.append(f"**规则引擎完整性无法确认**：{engine_note}。"
                      "本报告不含静态扫描结果，请先核实规则引擎再重新诊断。")
+    elif healthy and rt_ok is not True:
+        lines.append("**未验证**：静态扫描无错误级问题，但运行时自检未执行"
+                     "（多为缺少 pygame 等依赖），不能视为全绿。")
     elif healthy and not warns:
         lines.append("**健康**：静态规范无错误无警告，运行时自检通过。")
     elif healthy:
@@ -223,14 +235,139 @@ def build_report(findings, rules, rt_ok, rt_fails, rt_note, engine_note):
         lines.append("3. 错误级规范问题——多为沙箱逃逸路径或危险内建调用，建议尽快修。")
     if warns:
         lines.append("4. 警告级问题——属于代码异味，不影响运行，可择机整理。")
-    if findings is not None and healthy and not warns:
+    if findings is not None and healthy and not warns and rt_ok is True:
         lines.append("无需处理。")
+    elif findings is not None and healthy and rt_ok is not True:
+        lines.append("5. 运行时未验证——装好依赖后复跑"
+                     "（`pip install -r requirements.txt`），才能确认站位与幻和无误。")
     lines.append("")
     lines.append("---")
     lines.append("")
     lines.append("*本报告由医疗仓自动生成；医疗仓只读，不会修改任何源码。*")
 
     return "\n".join(lines)
+
+
+# ---------------- 4. 归档与时间树 ----------------
+
+STATUS_ORDER = ["引擎异常", "错误", "警告", "未验证", "健康"]
+
+
+def _status_of(findings, rt_ok):
+    """把一次诊断归一成五种结论之一，用于归档标记。
+
+    运行时自检没跑成（缺依赖等）记为「未验证」，不冒充「健康」——
+    没测过就说没测过，是这份工具的可信前提。
+    """
+    if findings is None:
+        return "引擎异常"
+    if rt_ok is False or any(f["severity"] == "ERROR" for f in findings):
+        return "错误"
+    if any(f["severity"] == "WARN" for f in findings):
+        return "警告"
+    if rt_ok is not True:
+        return "未验证"
+    return "健康"
+
+
+def archive_report(report, findings, rules, rt_ok, rt_fails, engine_note):
+    """把本次报告写进归档区（永不覆盖），并追加一行索引。"""
+    now = time.localtime()
+    sub = os.path.join(ARCHIVE_DIR, time.strftime("%Y", now), time.strftime("%m", now))
+    os.makedirs(sub, exist_ok=True)
+
+    stamp = time.strftime("%Y-%m-%d_%H%M%S", now)
+    status = _status_of(findings, rt_ok)
+    name = f"{stamp}_{status}.md"
+    path = os.path.join(sub, name)
+    seq = 2
+    while os.path.exists(path):          # 同一秒重复运行不覆盖
+        name = f"{stamp}_{status}_{seq}.md"
+        path = os.path.join(sub, name)
+        seq += 1
+
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(report)
+
+    errs = 0 if findings is None else sum(1 for f in findings if f["severity"] == "ERROR")
+    warns = 0 if findings is None else sum(1 for f in findings if f["severity"] == "WARN")
+    meta = {
+        "time": stamp,
+        "status": status,
+        "rules": len(rules) if rules else 0,
+        "findings": None if findings is None else len(findings),
+        "errors": errs,
+        "warns": warns,
+        "rt_ok": rt_ok,
+        "rt_fails": len(rt_fails or []),
+        "engine": engine_note,
+        "file": os.path.relpath(path, ARCHIVE_DIR).replace(os.sep, "/"),
+    }
+    with open(INDEX_PATH, "a", encoding="utf-8") as f:
+        f.write(json.dumps(meta, ensure_ascii=False) + "\n")
+    return path, meta
+
+
+def rebuild_tree():
+    """按年 / 月 / 日重排时间树。索引是唯一数据源，树每次整棵重建。"""
+    entries, seen = [], set()
+    if os.path.exists(INDEX_PATH):
+        with open(INDEX_PATH, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    m = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if m.get("file") in seen:     # 同一条记录只上一次树
+                    continue
+                seen.add(m.get("file"))
+                entries.append(m)
+    if not entries:
+        return None
+
+    counts = {s: 0 for s in STATUS_ORDER}
+    for m in entries:
+        counts[m["status"]] = counts.get(m["status"], 0) + 1
+
+    lines = ["# 医疗仓 · 时间树", "",
+             f"- 累计诊断：{len(entries)} 次",
+             "- 结论分布：" + "　".join(f"{s} {counts.get(s, 0)} 次" for s in STATUS_ORDER),
+             f"- 最新一次：{entries[-1]['time']}（{entries[-1]['status']}）",
+             "- 说明：每份报告写入后不再改动，任意两个时间点可直接对比，作为综合会诊的判据。",
+             ""]
+
+    tree = {}
+    for m in entries:
+        y, mo, d = m["time"][:4], m["time"][5:7], m["time"][8:10]
+        tree.setdefault(y, {}).setdefault(mo, {}).setdefault(d, []).append(m)
+
+    for y in sorted(tree, reverse=True):
+        lines += [f"## {y} 年", ""]
+        for mo in sorted(tree[y], reverse=True):
+            lines += [f"### {y}-{mo}", ""]
+            for d in sorted(tree[y][mo], reverse=True):
+                lines += [f"**{d}**", "",
+                          "| 时间 | 结论 | 静态问题 | 运行时自检 | 报告 |",
+                          "|---|---|---|---|---|"]
+                for m in sorted(tree[y][mo][d], key=lambda x: x["time"], reverse=True):
+                    rt = {True: "通过", False: f"不符 {m['rt_fails']} 项",
+                          None: "未执行"}.get(m["rt_ok"], "未知")
+                    stat = "—" if m["findings"] is None else f"{m['findings']} 条"
+                    hm = m["time"][11:]
+                    clock = f"{hm[:2]}:{hm[2:4]}:{hm[4:6]}"
+                    lines.append(f"| {clock} | {m['status']} | {stat} | {rt} "
+                                 f"| [查看]({m['file']}) |")
+                lines.append("")
+    lines += ["---", "",
+              "*时间树由医疗仓自动重建；报告只存本地，不上传任何外部服务。*", ""]
+
+    os.makedirs(ARCHIVE_DIR, exist_ok=True)
+    with open(TREE_PATH, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return TREE_PATH
 
 
 # ---------------- 主流程 ----------------
@@ -249,7 +386,20 @@ def main():
     with open(REPORT_PATH, "w", encoding="utf-8") as f:
         f.write(report)
 
+    # 归档：无论健康还是异常都留一份，永不覆盖；再重建时间树索引
+    try:
+        arc_path, _meta = archive_report(report, findings, rules, rt_ok, rt_fails,
+                                         engine_note)
+        tree_path = rebuild_tree()
+    except Exception as e:
+        print(f"[医疗仓] 归档失败（{type(e).__name__}: {e}），本次仅有临时报告")
+        arc_path, tree_path = None, None
+
     print(f"[医疗仓] 本地报告：{REPORT_PATH}")
+    if arc_path:
+        print(f"[医疗仓] 已归档：{arc_path}")
+    if tree_path:
+        print(f"[医疗仓] 时间树：{tree_path}")
     print(f"[医疗仓] {engine_note}")
     print("[医疗仓] 报告仅保存在本地，不上传任何外部服务")
 
