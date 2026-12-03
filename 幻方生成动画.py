@@ -385,10 +385,10 @@ def _aa_circle(surf, x, y, r, color, width=0):
 
 SEMI = 0.65  # 九宫成立前，除中宫外所有圆点的半透明度
 
-def draw_value(surf, v, g, color, num, alpha=1.0, num_alpha=1.0, edge=None, r=34, num_color=None, num_size=38):
+def draw_value(surf, v, g, color, num, alpha=1.0, num_alpha=1.0, edge=None, r=34, num_color=None, num_size=38, track=True):
     if alpha <= 0.01:
         return
-    if _POS_GUARD is not None and _POS_GUARD.active:
+    if track and _POS_GUARD is not None and _POS_GUARD.active:
         g = _POS_GUARD.correct(v, g)
     x, y = gpos(g)
     disc = dim(color, alpha)
@@ -878,7 +878,7 @@ def ph_anchors(surf, p):
             for v in moving:
                 oc = BLUE if v in INNER else GREEN
                 draw_value(surf, v, apos[v], mix(oc, GRAY, e), d(v),
-                           alpha=SEMI, num_alpha=0.0)
+                           alpha=SEMI, num_alpha=0.0, track=False)
             for v in moving:
                 draw_value(surf, v, lerp(apos[v], POS_FINAL[v], e),
                            BLUE if v in INNER else GREEN, d(v), alpha=SEMI)
@@ -886,7 +886,7 @@ def ph_anchors(surf, p):
         else:
             # 互连成网：四数已归隅，原位灰盘延续，九数绿虚线互连（线已画在圆点底下）
             for v in moving:
-                draw_value(surf, v, apos[v], GRAY, d(v), alpha=SEMI, num_alpha=0.0)
+                draw_value(surf, v, apos[v], GRAY, d(v), alpha=SEMI, num_alpha=0.0, track=False)
             for v in moving:
                 draw_value(surf, v, POS_FINAL[v],
                            BLUE if v in INNER else GREEN, d(v), alpha=SEMI)
