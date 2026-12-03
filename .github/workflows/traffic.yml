@@ -16,7 +16,9 @@ jobs:
 
       - name: Collect traffic data
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 流量接口不接受内置 GITHUB_TOKEN（返回 403），用仓库密钥 TRAFFIC_TOKEN；
+          # 未配置时退回内置 token，仅能拿到 stars/forks 等基础数据。
+          GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN || secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: python3 scripts/traffic_snapshot.py
 
