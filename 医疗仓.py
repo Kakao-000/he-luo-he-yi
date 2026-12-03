@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-医疗仓 —— 主控（静默诊断 + 出报告 + 上传飞书）
+医疗仓 —— 主控（静默诊断 + 出本地报告）
 
 平时保持静默：不随程序启动，只在内置自检（C 键面板）发现「不符项」时被唤醒，
 或由你手动运行。
@@ -8,19 +8,18 @@
 一次诊断做三件事：
   1. 静态规范扫描：复用 健康检查.py 的规则引擎，扫全部 .py 源码
   2. 复跑运行时自检：子进程跑 SMOKE=1，抓「站位 / 幻和 / 闭环」这类数据问题
-  3. 合并成诊断报告（markdown），本机有 lark-cli 就上传飞书，没有就落本地
+  3. 合并成诊断报告（markdown），只写本地，不上传任何地方
 
 用法：
   python3 医疗仓.py             # 诊断并出报告
   python3 医疗仓.py --auto      # 被自检唤醒时用（不弹交互）
-  python3 医疗仓.py --no-upload # 只出本地报告，不上传飞书
 
 说明：医疗仓「只读」——只扫描、只出报告，绝不改写任何源码。
+本仓库公开分发，任何人 clone 后运行也只在自己机器上生成报告，
+不会向飞书或任何外部服务发送数据。
 """
 import hashlib
-import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -234,39 +233,10 @@ def build_report(findings, rules, rt_ok, rt_fails, rt_note, engine_note):
     return "\n".join(lines)
 
 
-# ---------------- 4. 上传飞书 ----------------
-
-def upload_to_lark(md_path):
-    """本机有 lark-cli 就上传成飞书云文档并设为私密；否则返回失败原因。"""
-    cli = shutil.which("lark-cli")
-    if not cli:
-        return None, "本机未安装 lark-cli，报告仅保存在本地"
-    try:
-        p = subprocess.run(
-            [cli, "docs", "+create", "--doc-format", "markdown",
-             "--content", "@./" + os.path.basename(md_path)],
-            cwd=os.path.dirname(md_path), capture_output=True, text=True, timeout=180)
-        data = json.loads(p.stdout)
-        if not data.get("ok"):
-            return None, f"上传失败：{data.get('error', {}).get('message', '未知')}"
-        doc = data["data"]["document"]
-        token, url = doc["document_id"], doc["url"]
-        # 设为私密
-        subprocess.run(
-            [cli, "drive", "permission.public", "patch",
-             "--params", json.dumps({"token": token, "type": "docx"}),
-             "--data", '{"link_share_entity":"closed"}', "--yes"],
-            capture_output=True, text=True, timeout=120)
-        return url, "已上传飞书（私密）"
-    except Exception as e:
-        return None, f"上传异常：{type(e).__name__}: {e}"
-
-
 # ---------------- 主流程 ----------------
 
 def main():
     auto = "--auto" in sys.argv
-    no_upload = "--no-upload" in sys.argv
 
     if not auto:
         print("[医疗仓] 开始诊断……")
@@ -281,12 +251,7 @@ def main():
 
     print(f"[医疗仓] 本地报告：{REPORT_PATH}")
     print(f"[医疗仓] {engine_note}")
-
-    if not no_upload:
-        url, msg = upload_to_lark(REPORT_PATH)
-        print(f"[医疗仓] {msg}")
-        if url:
-            print(f"[医疗仓] 文档链接：{url}")
+    print("[医疗仓] 报告仅保存在本地，不上传任何外部服务")
 
     # 退出码：引擎完整性无法确认、有错误级问题或运行时不符 → 1
     has_err = findings is None or any(f["severity"] == "ERROR" for f in findings)
