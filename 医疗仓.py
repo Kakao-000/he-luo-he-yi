@@ -55,7 +55,7 @@ ENGINE_SHA256 = "dce9a186e7e6e1904fdd61593a4eb0c31c9b775b11a3499f21ab9e2c7233823
 # 计算时先清空被算文件里的哈希常量，避免改基线反过来改变自己的哈希。
 # 合法修改主程序后运行 `python3 刷新基线.py` 重算，不要手改。
 MAIN_FILE = os.path.join(BASE, "幻方生成动画.py")
-MAIN_SHA256 = "84f1053d4fa2789b45dd640d9050dec183133415be966977d6e8c6a301b4edab"
+MAIN_SHA256 = "30e72cb3ae792b9cfd3c0c389bd0a149addbae6a563724693049310f1e32ceea"
 
 
 def _sha256_redacted(path, own_const):

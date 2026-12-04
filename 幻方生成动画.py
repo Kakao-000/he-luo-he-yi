@@ -508,10 +508,12 @@ def draw_dot(surf, alpha, color=RED, r=34):
 # ---------------- 中宫倍数 ----------------
 N = 1  # 中宫 = 5N
 
-# 中宫输入上限：6 位数（≤ 999999）。7 位数起弹性字号已压到下限，
-# 球内数字会撑出圆点，故在输入层直接挡住。
+# 中宫输入上限：最多 6 位数。上限值取 5 的倍数（999995），保证提示语
+# 给出的数字本身就是合法输入；7 位数起弹性字号已压到下限，球内数字
+# 会撑出圆点，故在输入层直接挡住。
 CENTER_MAX_DIGITS = 6
-CENTER_MAX = 10 ** CENTER_MAX_DIGITS - 1
+CENTER_MAX = 5 * (10 ** CENTER_MAX_DIGITS // 5 - 1)   # 999995
+
 
 def d(v):
     """显示值"""
@@ -2656,7 +2658,7 @@ def main():
             try:
                 n = int(input_text)
                 if n > CENTER_MAX:
-                    msg, msg_t = f"中宫最多 {CENTER_MAX_DIGITS} 位数（≤ {CENTER_MAX}）", 3.0
+                    msg, msg_t = f"中宫须为 5 的倍数，最多 {CENTER_MAX_DIGITS} 位数（≤ {CENTER_MAX}）", 3.5
                 elif n >= 5 and n % 5 == 0:
                     N = n // 5
                     msg, msg_t = f"中宫已设为 {n}", 3.0

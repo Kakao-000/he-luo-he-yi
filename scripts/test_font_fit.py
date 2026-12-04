@@ -39,11 +39,13 @@ for center in CASES:
     print(f"{center:>8} {len(str(center)):>3} {size:>4} {width:>4} "
           f"{DIAMETER:>4}  {'OK' if ok else '溢出'}")
 
-# 输入上限必须与字宽能力匹配：6 位数封顶
+# 输入上限必须与字宽能力匹配：6 位数封顶，且上限本身须是 5 的倍数
 if anim.CENTER_MAX_DIGITS != 6:
     failures.append(f"CENTER_MAX_DIGITS 应为 6，实际 {anim.CENTER_MAX_DIGITS}")
-if anim.CENTER_MAX != 999999:
-    failures.append(f"CENTER_MAX 应为 999999，实际 {anim.CENTER_MAX}")
+if anim.CENTER_MAX != 999995:
+    failures.append(f"CENTER_MAX 应为 999995，实际 {anim.CENTER_MAX}")
+if anim.CENTER_MAX % 5 != 0:
+    failures.append(f"CENTER_MAX 必须是 5 的倍数，实际 {anim.CENTER_MAX}")
 
 if failures:
     print("\n".join(failures))
