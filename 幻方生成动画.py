@@ -400,7 +400,8 @@ def draw_value(surf, v, g, color, num, alpha=1.0, num_alpha=1.0, edge=None, r=34
         _aa_circle(surf, x, y, r, dim(edge, alpha), width=3)
     if num_alpha > 0.01 and num_size >= 2:
         nc = num_color if num_color is not None else _num_color(disc)
-        draw_text(surf, str(num), num_size, nc, center=(int(x), int(y) - 1), alpha=num_alpha)
+        fit_size = _fit_num_size(num_size, num, r)
+        draw_text(surf, str(num), fit_size, nc, center=(int(x), int(y) - 1), alpha=num_alpha)
 
 def draw_glow(surf, center, radius, color, alpha):
     """柔和光晕（叠层半透明圆）"""
@@ -507,9 +508,39 @@ def draw_dot(surf, alpha, color=RED, r=34):
 # ---------------- 中宫倍数 ----------------
 N = 1  # 中宫 = 5N
 
+# 中宫输入上限：6 位数（≤ 999999）。7 位数起弹性字号已压到下限，
+# 球内数字会撑出圆点，故在输入层直接挡住。
+CENTER_MAX_DIGITS = 6
+CENTER_MAX = 10 ** CENTER_MAX_DIGITS - 1
+
 def d(v):
     """显示值"""
     return v * N
+
+
+def _fit_num_size(base_size, num, r=34):
+    """弹性字号：数值与圆点保持 2:1 搭配比例。
+
+    圆点直径 : 数值宽度 = 2 : 1，即数值宽度占半径 r。
+    一位数显示值保持原比例；两位数起按 2:1 比例缩放——
+    位置不动，只有字缩，位置守卫不受影响。
+    """
+    digits = len(str(num))
+    if digits <= 1:
+        return base_size
+    max_w = r                      # 2:1：直径 2r，数值宽度占 r
+    fit = max_w / (0.62 * digits)  # Noto 数字平均字宽约 0.62em
+    return max(10, int(min(base_size, fit)))
+
+
+def _fit_line_size(text, base_size, max_w):
+    """长算式行弹性字号：文本超宽时按比例缩小字号，保证不溢出屏幕。"""
+    f = get_font(base_size)
+    w = f.size(text)[0]
+    if w <= max_w:
+        return base_size
+    return max(11, int(base_size * max_w / w))
+
 
 # ---------------- 环节标题 ----------------
 TITLES = [
@@ -538,7 +569,7 @@ def ph_axes(surf, p):
 def ph_num5(surf, p):
     draw_axes(surf, 1.0)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1), alpha=p)
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1), alpha=p)
 
 def _draw_values_static(surf, visible, colors):
     for v in range(1, 10):
@@ -559,7 +590,7 @@ def ph_gen_inner(surf, p):
                 draw_dash_line(surf, (0, 0), pos, BLUE, 2, 0.8)
             draw_value(surf, v, pos, BLUE, d(v), alpha=SEMI * min(1.0, t * 4))
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     cur = min(int(p * 4), 3)
     v = INNER[cur]
     draw_text(surf, f"{d(5)} − {d(5 - v)} = {d(v)}", 26, TEXT_C, center=(OX, H - 120))
@@ -581,7 +612,7 @@ def ph_gen_outer(surf, p):
     for v in INNER:
         draw_value(surf, v, POS_INIT[v], BLUE, d(v), alpha=SEMI)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     if int(p * 4) < 4:
         t = clamp01(p * 4 - int(p * 4)) if p < 1 else 1.0
         idx = min(int(p * 4), 3)
@@ -598,7 +629,7 @@ def ph_gen_outer(surf, p):
 def ph_imbalance(surf, p):
     draw_axes(surf, 1.0)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     for v in INNER:
         draw_value(surf, v, POS_INIT[v], BLUE, d(v), alpha=SEMI)
     for v in OUTER:
@@ -624,7 +655,7 @@ SEESAW = [(1, 9), (2, 8), (3, 7), (4, 6)]
 def ph_pairing(surf, p):
     draw_axes(surf, 1.0)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     for v in INNER:
         draw_value(surf, v, POS_INIT[v], BLUE, d(v), alpha=SEMI)
     for v in OUTER:
@@ -675,7 +706,7 @@ def ph_swap27(surf, p):
     _moving_two(surf, p, 2, 7, POS_INIT[2], POS_INIT[7], POS_INIT[7], POS_INIT[2],
                 colors, POS_INIT, easing=ease_drop)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     draw_text(surf, f"{d(2)} 与 {d(7)} 互调坐标", 24, TEXT_C, center=(OX, H - 88))
 
 def ph_swap49(surf, p):
@@ -685,7 +716,7 @@ def ph_swap49(surf, p):
     pos[2], pos[7] = POS_INIT[7], POS_INIT[2]
     _moving_two(surf, p, 4, 9, pos[4], pos[9], pos[9], pos[4], colors, pos, easing=ease_drop)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     draw_text(surf, f"{d(4)} 与 {d(9)} 互调坐标", 24, TEXT_C, center=(OX, H - 88))
 
 def ph_t79(surf, p):
@@ -696,7 +727,7 @@ def ph_t79(surf, p):
     pos[4], pos[9] = POS_INIT[9], POS_INIT[4]
     _moving_two(surf, p, 7, 9, pos[7], pos[9], POS_FINAL[7], POS_FINAL[9], colors, pos)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     draw_text(surf, f"{d(7)} 转移到 {d(3)} 对应正位，{d(9)} 转移到 {d(1)} 对应正位",
               24, TEXT_C, center=(OX, H - 88))
 
@@ -710,7 +741,7 @@ def ph_t24(surf, p):
     # 2/4 沿对角线转移到对向延伸位，途中路过四隅 (1,1)；anchors 再从延伸位滑入四隅，全程连续无瞬移
     _moving_two(surf, p, 2, 4, pos[2], pos[4], POS_INIT[9], POS_INIT[7], colors, pos)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     draw_text(surf, f"因果相随：{d(2)} 与 {d(4)} 跟随转移", 24, TEXT_C, center=(OX, H - 88))
 
 # 边锚归隅：每轮一对闪光 → 该对绿虚线连出 → 下一轮；四轮后隅位标识 → 四数同时滑入
@@ -811,7 +842,7 @@ def ph_anchors(surf, p):
                 for a, b in zip(line, line[1:]):
                     _dash_seg(surf, gpos(wpos[a]), gpos(wpos[b]), wc, 4)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     # 静态数：滑入阶段边锚离位，由下方滑入分支接手；中宫由上方红点呈现，不在此重复绘制
     for v in range(1, 10):
         if v == 5:
@@ -898,7 +929,7 @@ def ph_anchors(surf, p):
 def ph_wither(surf, p):
     draw_axes(surf, 1.0)
     draw_dot(surf, 1.0, RED)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     for v in range(1, 10):
         if v == 5:
             continue  # 中宫由上方红点呈现，不随位值变色
@@ -914,7 +945,7 @@ def ph_verify(surf, p):
     draw_axes(surf, 1.0)
     # 九宫一成立即整批闪切，无高亮过渡：八盘白底黑字，中宫金底黑字
     draw_dot(surf, 1.0, GOLD)
-    draw_text(surf, str(d(5)), 38, BLACK, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), BLACK, center=(OX, OY - 1))
     for g in EXT:
         draw_gray_marker(surf, g, 1.0)
     for v in range(1, 10):
@@ -928,7 +959,9 @@ def ph_verify(surf, p):
                 [(-1, -1), (-1, 0), (-1, 1)], [(0, -1), (0, 0), (0, 1)], [(1, -1), (1, 0), (1, 1)],
                 [(-1, -1), (0, 0), (1, 1)], [(1, -1), (0, 0), (-1, 1)]]
     expr = " = ".join("+".join(str(d(inv[pt])) for pt in pts) for pts in line_pts)
-    draw_text(surf, f"{expr} = {d(15)}", 24, GOLD, center=(OX, H - 120), alpha=t)
+    full_expr = f"{expr} = {d(15)}"
+    fit_size = _fit_line_size(full_expr, 24, W - 48)
+    draw_text(surf, full_expr, fit_size, GOLD, center=(OX, H - 120), alpha=t)
     draw_text(surf, "平衡性通过，方阵成立", 22, TEXT_C, center=(OX, H - 88), alpha=t)
 
 def _walker_state(dur, seg_t):
@@ -959,7 +992,7 @@ def ph_soul(surf, p, dur):
     for g in EXT:
         draw_gray_marker(surf, g, 1.0)
     draw_dot(surf, 1.0, GOLD)
-    draw_text(surf, str(d(5)), 38, BLACK, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), BLACK, center=(OX, OY - 1))
     for v in range(1, 10):
         edge = BLUE if v in INNER else GREEN
         if v == 5:
@@ -980,7 +1013,7 @@ def ph_network(surf, p):
     for g in EXT:
         draw_gray_marker(surf, g, 1.0)
     draw_dot(surf, 1.0, GOLD)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     for v in range(1, 10):
         edge = BLUE if v in INNER else GREEN
         if v == 5:
@@ -997,7 +1030,7 @@ def ph_memwalk(surf, p, dur):
     for g in EXT:
         draw_gray_marker(surf, g, 1.0)
     draw_dot(surf, 1.0, GOLD)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     for v in range(1, 10):
         edge = BLUE if v in INNER else GREEN
         if v == 5:
@@ -1021,7 +1054,7 @@ def ph_conv8(surf, p):
             draw_value(surf, v, pos, WHITE, d(v), r=max(1, int(34 * s)), num_size=int(38 * s))
     # 八数收敛到中宫圆点下方：圆点最后画，盖在收敛数之上
     draw_dot(surf, 1.0, GOLD)
-    draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1))
+    draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1))
     draw_text(surf, "八数收敛，如露珠滑入中宫合为一体", 22, TEXT_C, center=(OX, H - 88))
 
 def ph_convgray(surf, p):
@@ -1035,7 +1068,7 @@ def ph_convgray(surf, p):
     # 收敛完毕后，中宫数字五渐渐消失
     five_a = 1.0 if t < 0.6 else clamp01(1 - (t - 0.6) / 0.4)
     if five_a > 0.01:
-        draw_text(surf, str(d(5)), 38, WHITE, center=(OX, OY - 1), alpha=five_a)
+        draw_text(surf, str(d(5)), _fit_num_size(38, d(5)), WHITE, center=(OX, OY - 1), alpha=five_a)
     draw_text(surf, "四个灰位如水般流入中宫，与中宫合一", 22, TEXT_C, center=(OX, H - 88))
 
 def ph_white(surf, p):
@@ -2614,7 +2647,9 @@ def main():
         if ev.key == pygame.K_RETURN:
             try:
                 n = int(input_text)
-                if n >= 5 and n % 5 == 0:
+                if n > CENTER_MAX:
+                    msg, msg_t = f"中宫最多 {CENTER_MAX_DIGITS} 位数（≤ {CENTER_MAX}）", 3.0
+                elif n >= 5 and n % 5 == 0:
                     N = n // 5
                     msg, msg_t = f"中宫已设为 {n}", 3.0
                     phase_idx, t_phase = 0, 0.0
@@ -2628,7 +2663,8 @@ def main():
         elif ev.key == pygame.K_BACKSPACE:
             input_text = input_text[:-1]
         elif ev.unicode and ev.unicode.isdigit() and ev.unicode.isascii():
-            input_text += ev.unicode
+            if len(input_text) < CENTER_MAX_DIGITS:
+                input_text += ev.unicode
         return True
 
     def _h_principle(ev):
