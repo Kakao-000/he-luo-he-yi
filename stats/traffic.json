@@ -1,6 +1,6 @@
 {
   "latest": {
-    "generated_at": "2026-12-03T05:57:52Z",
+    "generated_at": "2026-12-04T08:06:54Z",
     "repo": {
       "stars": 0,
       "forks": 0,
@@ -8,14 +8,9 @@
       "open_issues": 0
     },
     "views": {
-      "count": 9,
-      "uniques": 4,
+      "count": 10,
+      "uniques": 5,
       "daily": [
-        {
-          "date": "2026-11-19",
-          "count": 0,
-          "uniques": 0
-        },
         {
           "date": "2026-11-20",
           "count": 0,
@@ -80,18 +75,18 @@
           "date": "2026-12-02",
           "count": 4,
           "uniques": 4
+        },
+        {
+          "date": "2026-12-03",
+          "count": 1,
+          "uniques": 1
         }
       ]
     },
     "clones": {
-      "count": 109,
-      "uniques": 48,
+      "count": 183,
+      "uniques": 80,
       "daily": [
-        {
-          "date": "2026-11-19",
-          "count": 0,
-          "uniques": 0
-        },
         {
           "date": "2026-11-20",
           "count": 0,
@@ -156,6 +151,11 @@
           "date": "2026-12-02",
           "count": 59,
           "uniques": 27
+        },
+        {
+          "date": "2026-12-03",
+          "count": 74,
+          "uniques": 34
         }
       ]
     },
@@ -167,6 +167,33 @@
       }
     ],
     "releases": [
+      {
+        "tag": "v3.2.0",
+        "assets": [
+          {
+            "name": "he-luo-he-yi-v3.2.0-source.zip",
+            "downloads": 1
+          }
+        ]
+      },
+      {
+        "tag": "v3.1.0",
+        "assets": [
+          {
+            "name": "he-luo-he-yi-v3.1.0-source.zip",
+            "downloads": 1
+          }
+        ]
+      },
+      {
+        "tag": "v3.0.0",
+        "assets": [
+          {
+            "name": "he-luo-he-yi-v3.0.0-source.zip",
+            "downloads": 2
+          }
+        ]
+      },
       {
         "tag": "v0.2.0",
         "assets": [
@@ -186,6 +213,17 @@
       "views_uniques": 4,
       "clones_total": 109,
       "clones_uniques": 48,
+      "stars": 0,
+      "forks": 0,
+      "watchers": 0,
+      "issues": 0
+    },
+    {
+      "date": "2026-12-04",
+      "views_total": 10,
+      "views_uniques": 5,
+      "clones_total": 183,
+      "clones_uniques": 80,
       "stars": 0,
       "forks": 0,
       "watchers": 0,
