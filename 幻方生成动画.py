@@ -524,13 +524,21 @@ def _fit_num_size(base_size, num, r=34):
     圆点直径 : 数值宽度 = 2 : 1，即数值宽度占半径 r。
     一位数显示值保持原比例；两位数起按 2:1 比例缩放——
     位置不动，只有字缩，位置守卫不受影响。
+
+    缩放比例用实际渲染宽度反推，不按 em 估算：不同系统
+    （微软雅黑 / 苹方 / Noto）数字宽高比不同，估算法会偏差。
     """
     digits = len(str(num))
     if digits <= 1:
         return base_size
-    max_w = r                      # 2:1：直径 2r，数值宽度占 r
-    fit = max_w / (0.62 * digits)  # Noto 数字平均字宽约 0.62em
-    return max(10, int(min(base_size, fit)))
+    max_w = r                                  # 2:1：直径 2r，数值宽度占 r
+    base_w = get_font(base_size).size(str(num))[0]
+    if base_w <= 0:
+        return base_size
+    size = min(base_size, int(base_size * max_w / base_w))
+    while size > 10 and get_font(size).size(str(num))[0] > max_w:
+        size -= 1                              # 实测回退，处理取整误差
+    return max(10, size)
 
 
 def _fit_line_size(text, base_size, max_w):

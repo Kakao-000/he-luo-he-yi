@@ -29,6 +29,9 @@ jobs:
       - name: Static health check (8 AST rules)
         run: python3 健康检查.py
 
+      - name: Font fit regression (multi-digit center stays inside the dot)
+        run: python3 scripts/test_font_fit.py
+
       - name: Runtime self-check (SMOKE mode)
         run: SMOKE=1 python3 幻方生成动画.py
 
